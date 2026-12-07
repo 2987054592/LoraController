@@ -1,0 +1,41 @@
+/* 全局样式表
+   按钮统一视觉：内边距 + 居中 */
+QToolButton {
+    padding: 8px 20px;   /* 上下 8px，左右 20px 的内边距 */
+    text-align: center;
+}
+
+/* ========== tab 页面表单放大 ========== */
+/* tab 标题条：加大字号与页签宽度，文字完整显示 */
+QTabBar::tab {
+    font-size: 12pt;
+    min-height: 28px;
+    min-width: 120px;   /* 每个页签的最小宽度，保证文字完整 */
+    padding: 6px 28px;  /* 加宽左右内边距 */
+}
+
+/* tab 内容区里的常用表单控件统一放大字号 */
+QTabWidget QLineEdit,
+QTabWidget QComboBox,
+QTabWidget QSpinBox,
+QTabWidget QDoubleSpinBox,
+QTabWidget QLabel,
+QTabWidget QPushButton,
+QTabWidget QGroupBox,
+QTabWidget QCheckBox,
+QTabWidget QRadioButton {
+    font-size: 14pt;
+}
+
+/* tab 内容区里的输入框、下拉框给一点内边距，显得更饱满 */
+QTabWidget QLineEdit,
+QTabWidget QComboBox,
+QTabWidget QSpinBox,
+QTabWidget QDoubleSpinBox {
+    padding: 4px 8px;
+}
+
+/* 表单里的按钮同底部大按钮风格 */
+QTabWidget QPushButton {
+    padding: 6px 18px;
+}

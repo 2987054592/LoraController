@@ -1,0 +1,108 @@
+#include "lorascanmodel.h"
+#include <algorithm>
+
+lorascanmodel::lorascanmodel(QObject *parent) : QAbstractTableModel(parent) {}
+
+int lorascanmodel::rowCount(const QModelIndex &parent) const {
+    Q_UNUSED(parent);
+    return m_scanList.size();
+}
+
+int lorascanmodel::columnCount(const QModelIndex &parent) const {
+    Q_UNUSED(parent);
+    return ColumnCount;
+}
+
+QVariant lorascanmodel::data(const QModelIndex &index, int role) const {
+    if (!index.isValid()) {
+        return QVariant();
+    }
+    if (role == Qt::DisplayRole) {
+        const LoraCommonStruct &info = m_scanList.at(index.row());
+        switch (index.column()) {
+        case HzColumn:
+            return info.hz;
+        case SfColumn:
+            return info.sf;
+        case LevelColumn:
+            return info.level;
+        case FirstCaptureColumn:
+            return info.first_capture_time;
+        case FinallyCaptureColumn:
+            return info.finally_capture_time;
+        case CaptureCountColumn:
+            return info.capture_count;
+        case KeyMonitorColumn:
+            return info.key_monitoring ? "是" : "否";
+        default:
+            return QVariant();
+        }
+    }
+    if (role == Qt::TextAlignmentRole) {
+        // 数据列内容居中；操作列（按钮）不参与对齐，交给视图
+        return (index.column() == OperationColumn)
+                ? QVariant()
+                : QVariant(Qt::AlignCenter);
+    }
+    return QVariant();
+}
+
+QVariant lorascanmodel::headerData(int section, Qt::Orientation orientation, int role) const {
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
+        return QVariant();
+
+    switch (section) {
+        case HzColumn:             return "频率";
+        case SfColumn:             return "SF";
+        case LevelColumn:          return "电平";
+        case FirstCaptureColumn:   return "首次捕获";
+        case FinallyCaptureColumn: return "最后捕获";
+        case CaptureCountColumn:   return "次数";
+        case KeyMonitorColumn:     return "重点";
+        case OperationColumn:      return "操作";
+    }
+    return QVariant();
+}
+
+void lorascanmodel::addScan(const LoraCommonStruct &info) {
+    beginInsertRows(QModelIndex(), m_scanList.size(), m_scanList.size());
+    m_scanList.append(info);
+    endInsertRows();
+}
+
+void lorascanmodel::removeScanAt(int row) {
+    if (row < 0 || row >= m_scanList.size())
+        return;
+    beginRemoveRows(QModelIndex(), row, row);
+    m_scanList.removeAt(row);
+    endRemoveRows();
+}
+
+int lorascanmodel::scanCount() const {
+    return m_scanList.size();
+}
+
+void lorascanmodel::sort(int column, Qt::SortOrder order) {
+    if (column < 0 || column >= OperationColumn)
+        return;
+
+    beginResetModel();
+
+    std::stable_sort(m_scanList.begin(), m_scanList.end(),
+        [column, order](const LoraCommonStruct &a, const LoraCommonStruct &b) {
+            bool less = false;
+            switch (column) {
+            case HzColumn:             less = a.hz < b.hz; break;
+            case SfColumn:             less = a.sf < b.sf; break;
+            case LevelColumn:          less = a.level < b.level; break;
+            case FirstCaptureColumn:   less = a.first_capture_time < b.first_capture_time; break;
+            case FinallyCaptureColumn: less = a.finally_capture_time < b.finally_capture_time; break;
+            case CaptureCountColumn:   less = a.capture_count < b.capture_count; break;
+            case KeyMonitorColumn:     less = a.key_monitoring < b.key_monitoring; break;
+            default:                   less = false; break;
+            }
+            return order == Qt::AscendingOrder ? less : !less;
+        });
+
+    endResetModel();
+}

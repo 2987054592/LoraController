@@ -2,7 +2,7 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
-
+#include "lorascanmodel.h"
 QT_BEGIN_NAMESPACE
 namespace Ui {
 class MainWindow;
@@ -19,5 +19,10 @@ public:
 
 private:
     Ui::MainWindow *ui;
+    lorascanmodel *scan_model; // 扫描检测模型
+
+    void initUi();
+    void init_view_model();
+
 };
 #endif // MAINWINDOW_H

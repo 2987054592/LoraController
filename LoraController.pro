@@ -11,16 +11,27 @@ INCLUDEPATH += $$PWD $$PWD/3rdparty/qcustomplot
 
 
 SOURCES += \
+    commonoperation.cpp \
+    ctable.cpp \
+    loracommonstruct.cpp \
+    lorascanmodel.cpp \
     main.cpp \
     mainwindow.cpp \
     3rdparty/qcustomplot/qcustomplot.cpp
 
 HEADERS += \
+    commonoperation.h \
+    ctable.h \
+    loracommonstruct.h \
+    lorascanmodel.h \
     mainwindow.h \
     3rdparty/qcustomplot/qcustomplot.h
 
 FORMS += \
     mainwindow.ui
+
+RESOURCES += \
+    style.qrc
 
 # Default rules for deployment.
 qnx: target.path = /tmp/$${TARGET}/bin
