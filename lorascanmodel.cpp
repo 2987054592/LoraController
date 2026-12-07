@@ -18,7 +18,7 @@ QVariant lorascanmodel::data(const QModelIndex &index, int role) const {
         return QVariant();
     }
     if (role == Qt::DisplayRole) {
-        const LoraCommonStruct &info = m_scanList.at(index.row());
+        const scanStruct &info = m_scanList.at(index.row());
         switch (index.column()) {
         case HzColumn:
             return info.hz;
@@ -64,7 +64,7 @@ QVariant lorascanmodel::headerData(int section, Qt::Orientation orientation, int
     return QVariant();
 }
 
-void lorascanmodel::addScan(const LoraCommonStruct &info) {
+void lorascanmodel::addScan(const scanStruct &info) {
     beginInsertRows(QModelIndex(), m_scanList.size(), m_scanList.size());
     m_scanList.append(info);
     endInsertRows();
@@ -89,7 +89,7 @@ void lorascanmodel::sort(int column, Qt::SortOrder order) {
     beginResetModel();
 
     std::stable_sort(m_scanList.begin(), m_scanList.end(),
-        [column, order](const LoraCommonStruct &a, const LoraCommonStruct &b) {
+        [column, order](const scanStruct &a, const scanStruct &b) {
             bool less = false;
             switch (column) {
             case HzColumn:             less = a.hz < b.hz; break;

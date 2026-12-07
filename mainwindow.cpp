@@ -35,7 +35,7 @@ void MainWindow::init_view_model(){
         { commonoperation::Delete, "删除" },
     }, lorascanmodel::OperationColumn);
 
-    LoraCommonStruct s;
+    scanStruct s;
     s.hz = 915;
     s.sf = 7;
     s.level = 60;

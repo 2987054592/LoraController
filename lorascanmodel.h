@@ -27,11 +27,11 @@ public:
                         int role = Qt::DisplayRole) const override;
     void sort(int column, Qt::SortOrder order) override;
 
-    void addScan(const LoraCommonStruct &info);
+    void addScan(const scanStruct &info);
     void removeScanAt(int row);
     int scanCount() const;
 private:
-    QList<LoraCommonStruct> m_scanList;
+    QList<scanStruct> m_scanList;
 };
 
 #endif // LORASCANMODEL_H

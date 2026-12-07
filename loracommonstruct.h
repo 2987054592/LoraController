@@ -1,7 +1,7 @@
 #ifndef LORACOMMONSTRUCT_H
 #define LORACOMMONSTRUCT_H
 #include <qglobal.h>
-struct LoraCommonStruct{
+struct scanStruct{
     quint16 hz; //频率
     quint16 sf; //SF
     qint16 level; //电平(dBuV)
