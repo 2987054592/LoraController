@@ -1,12 +1,11 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
+#include "navwidget.h"
 
 #include <QTimer>
-#include <QToolButton>
-#include <QTabBar>
-#include <QString>
-#include <QSizePolicy>
 
+#include "commonoperation.h"
+#include <qDebug>
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
@@ -26,68 +25,35 @@ MainWindow::~MainWindow()
 {
     delete ui;
 }
-void MainWindow::init_view_model(){
-    scan_model = new lorascanmodel(this);
-    ui->scantable->bindModel(scan_model);
-
-    ui->scantable->setOperations({
-        { commonoperation::Detail, "详情" },
-        { commonoperation::Delete, "删除" },
-    }, lorascanmodel::OperationColumn);
-
-    scanStruct s;
-    s.hz = 915;
-    s.sf = 7;
-    s.level = 60;
-    s.capture_count = 3;
-    s.first_capture_time = 10000;
-    s.finally_capture_time = 100000;
-    s.key_monitoring = 1;
-    scan_model->addScan(s);
-
-    s.hz = 920;
-    s.sf = 5;
-    s.level = 80;
-    s.capture_count = 5;
-    s.key_monitoring = 0;
-    s.first_capture_time = 50000;
-    s.finally_capture_time = 500000;
-    scan_model->addScan(s);
-}
 void MainWindow::initUi() {
     //初始化UI
-    // stackedWidget 占 90%，widget 占 10%（索引 0 是 stackedWidget，索引 1 是 widget）
+    // stackedWidget 占 90%，导航条占 10%（索引 0 是 stackedWidget，索引 1 是导航条）
     ui->splitter->setStretchFactor(0, 9);   // stackedWidget 拉伸因子 9
-    ui->splitter->setStretchFactor(1, 1);   // widget 拉伸因子 1
+    ui->splitter->setStretchFactor(1, 1);   // 导航条拉伸因子 1
     // 不允许把窗格拖小/拖没，保证比例稳定
     ui->splitter->setCollapsible(0, false);
     ui->splitter->setCollapsible(1, false);
 
-    // 按钮大小策略统一用代码控制（.ui 只负责布局；样式已抽到 style.qss）
-    QList<QToolButton*> buttons = {
-        ui->signsacnButton,
-        ui->historedataButton,
-        ui->statistcButton,
-        ui->taskreportButton
-    };
-    for (QToolButton *btn : buttons) {
-        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    }
-
-    connect(ui->signsacnButton,&QToolButton::clicked,this,[this](){
-        ui->stackedWidget->setCurrentIndex(0);
+    // 底部导航条只发“页面索引”信号，页面切换统一在这里处理
+    connect(ui->navWidget, &NavWidget::pageRequested, this, [this](int index) {
+        ui->stackedWidget->setCurrentIndex(index);
     });
-    connect(ui->historedataButton,&QToolButton::clicked,this,[this](){
-        ui->stackedWidget->setCurrentIndex(1);
-    });
-    connect(ui->statistcButton,&QToolButton::clicked,this,[this](){
-        ui->stackedWidget->setCurrentIndex(2);
-    });
-    connect(ui->taskreportButton,&QToolButton::clicked,this,[this]() {
-        ui->stackedWidget->setCurrentIndex(3);
-    });
-
-    init_view_model();
+    connect(ui->page_7,&ScanPage::operationClicked,this,[this](int row,const commonoperation &operation){
+        switch(operation.action()){
+        case commonoperation::Detail: {
+            // 显示详情
+            qDebug() << "显示详情";
+            break;
+        }
+        case commonoperation::Edit :{
+            // 编辑
+            qDebug() << "编辑";
+            break;
+        }
+        default:
+            break;
+        }
 
 
+    });
 }

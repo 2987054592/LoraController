@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>611</width>
-    <height>513</height>
+    <width>493</width>
+    <height>304</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -24,37 +24,7 @@
        <property name="currentIndex">
         <number>0</number>
        </property>
-       <widget class="QWidget" name="page_7">
-        <layout class="QHBoxLayout" name="horizontalLayout_3">
-         <item>
-          <widget class="QTabWidget" name="tabWidget">
-           <property name="currentIndex">
-            <number>0</number>
-           </property>
-           <widget class="QWidget" name="tab">
-            <attribute name="title">
-             <string>扫描检测</string>
-            </attribute>
-            <layout class="QVBoxLayout" name="verticalLayout_2">
-             <item>
-              <widget class="CTable" name="scantable"/>
-             </item>
-            </layout>
-           </widget>
-           <widget class="QWidget" name="tab_2">
-            <attribute name="title">
-             <string>重点检测</string>
-            </attribute>
-           </widget>
-           <widget class="QWidget" name="tab_3">
-            <attribute name="title">
-             <string>控守采集</string>
-            </attribute>
-           </widget>
-          </widget>
-         </item>
-        </layout>
-       </widget>
+       <widget class="ScanPage" name="page_7"/>
        <widget class="QWidget" name="page_8">
         <widget class="QLabel" name="label_2">
          <property name="geometry">
@@ -89,97 +59,7 @@
         </widget>
        </widget>
       </widget>
-      <widget class="QWidget" name="widget" native="true">
-       <layout class="QHBoxLayout" name="horizontalLayout">
-        <property name="spacing">
-         <number>4</number>
-        </property>
-        <property name="leftMargin">
-         <number>0</number>
-        </property>
-        <property name="topMargin">
-         <number>5</number>
-        </property>
-        <property name="rightMargin">
-         <number>0</number>
-        </property>
-        <property name="bottomMargin">
-         <number>0</number>
-        </property>
-        <item>
-         <widget class="QToolButton" name="signsacnButton">
-          <property name="minimumSize">
-           <size>
-            <width>0</width>
-            <height>0</height>
-           </size>
-          </property>
-          <property name="font">
-           <font>
-            <pointsize>16</pointsize>
-           </font>
-          </property>
-          <property name="text">
-           <string>信号检测</string>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QToolButton" name="historedataButton">
-          <property name="minimumSize">
-           <size>
-            <width>0</width>
-            <height>0</height>
-           </size>
-          </property>
-          <property name="font">
-           <font>
-            <pointsize>16</pointsize>
-           </font>
-          </property>
-          <property name="text">
-           <string>历史数据</string>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QToolButton" name="statistcButton">
-          <property name="minimumSize">
-           <size>
-            <width>0</width>
-            <height>0</height>
-           </size>
-          </property>
-          <property name="font">
-           <font>
-            <pointsize>16</pointsize>
-           </font>
-          </property>
-          <property name="text">
-           <string>统计数据</string>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QToolButton" name="taskreportButton">
-          <property name="minimumSize">
-           <size>
-            <width>0</width>
-            <height>0</height>
-           </size>
-          </property>
-          <property name="font">
-           <font>
-            <pointsize>16</pointsize>
-           </font>
-          </property>
-          <property name="text">
-           <string>任务报告</string>
-          </property>
-         </widget>
-        </item>
-       </layout>
-      </widget>
+      <widget class="NavWidget" name="navWidget" native="true"/>
      </widget>
     </item>
    </layout>
@@ -187,9 +67,15 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>CTable</class>
-   <extends>QTableView</extends>
-   <header>ctable.h</header>
+   <class>ScanPage</class>
+   <extends>QTabWidget</extends>
+   <header>scanpage.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>NavWidget</class>
+   <extends>QWidget</extends>
+   <header>navwidget.h</header>
   </customwidget>
  </customwidgets>
  <resources/>

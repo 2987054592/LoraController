@@ -13,22 +13,40 @@ INCLUDEPATH += $$PWD $$PWD/3rdparty/qcustomplot
 SOURCES += \
     commonoperation.cpp \
     ctable.cpp \
+    guardcapturepage.cpp \
+    keymonitorpage.cpp \
     loracommonstruct.cpp \
     lorascanmodel.cpp \
     main.cpp \
     mainwindow.cpp \
+    navwidget.cpp \
+    pagehelper.cpp \
+    scandetectpage.cpp \
+    scanpage.cpp \
     3rdparty/qcustomplot/qcustomplot.cpp
 
 HEADERS += \
     commonoperation.h \
     ctable.h \
+    guardcapturepage.h \
+    keymonitorpage.h \
     loracommonstruct.h \
     lorascanmodel.h \
     mainwindow.h \
+    navwidget.h \
+    pagehelper.h \
+    scandetectpage.h \
+    scanpage.h \
     3rdparty/qcustomplot/qcustomplot.h
 
 FORMS += \
-    mainwindow.ui
+    guardcapturepage.ui \
+    keymonitorpage.ui \
+    mainwindow.ui \
+    navwidget.ui \
+    pagehelper.ui \
+    scandetectpage.ui \
+    scanpage.ui
 
 RESOURCES += \
     style.qrc

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ScanPage</class>
+ <widget class="QTabWidget" name="ScanPage">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>272</width>
+    <height>228</height>
+   </rect>
+  </property>
+  <property name="currentIndex">
+   <number>0</number>
+  </property>
+  <widget class="ScanDetectPage" name="scanDetectTab">
+   <attribute name="title">
+    <string>扫描检测</string>
+   </attribute>
+  </widget>
+  <widget class="KeyMonitorPage" name="keyMonitorTab">
+   <attribute name="title">
+    <string>重点检测</string>
+   </attribute>
+  </widget>
+  <widget class="GuardCapturePage" name="guardTab">
+   <attribute name="title">
+    <string>控守采集</string>
+   </attribute>
+  </widget>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>ScanDetectPage</class>
+   <extends>QWidget</extends>
+   <header>scandetectpage.h</header>
+  </customwidget>
+  <customwidget>
+   <class>KeyMonitorPage</class>
+   <extends>QWidget</extends>
+   <header>keymonitorpage.h</header>
+  </customwidget>
+  <customwidget>
+   <class>GuardCapturePage</class>
+   <extends>QWidget</extends>
+   <header>guardcapturepage.h</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

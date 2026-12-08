@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QAbstractTableModel>
+#include <optional>
 #include "loracommonstruct.h"
 class lorascanmodel : public QAbstractTableModel
 {
@@ -30,6 +31,7 @@ public:
     void addScan(const scanStruct &info);
     void removeScanAt(int row);
     int scanCount() const;
+    std::optional<scanStruct> scanAt(int row) const;
 private:
     QList<scanStruct> m_scanList;
 };

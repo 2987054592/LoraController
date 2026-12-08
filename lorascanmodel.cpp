@@ -82,6 +82,12 @@ int lorascanmodel::scanCount() const {
     return m_scanList.size();
 }
 
+std::optional<scanStruct> lorascanmodel::scanAt(int row) const {
+    if (row < 0 || row >= m_scanList.size())
+        return std::nullopt;
+    return m_scanList.at(row);
+}
+
 void lorascanmodel::sort(int column, Qt::SortOrder order) {
     if (column < 0 || column >= OperationColumn)
         return;
