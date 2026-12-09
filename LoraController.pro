@@ -17,13 +17,16 @@ SOURCES += \
     keymonitorpage.cpp \
     loracommonstruct.cpp \
     lorascanmodel.cpp \
+    loraservice.cpp \
     main.cpp \
     mainwindow.cpp \
     navwidget.cpp \
     pagehelper.cpp \
     scandetectpage.cpp \
     scanpage.cpp \
-    3rdparty/qcustomplot/qcustomplot.cpp
+    tcptransport.cpp \
+    3rdparty/qcustomplot/qcustomplot.cpp \
+    tcpmanager.cpp
 
 HEADERS += \
     commonoperation.h \
@@ -31,13 +34,17 @@ HEADERS += \
     guardcapturepage.h \
     keymonitorpage.h \
     loracommonstruct.h \
+    lorapayload.h \
     lorascanmodel.h \
+    loraservice.h \
     mainwindow.h \
     navwidget.h \
     pagehelper.h \
     scandetectpage.h \
     scanpage.h \
-    3rdparty/qcustomplot/qcustomplot.h
+    tcptransport.h \
+    3rdparty/qcustomplot/qcustomplot.h \
+    tcpmanager.h
 
 FORMS += \
     guardcapturepage.ui \

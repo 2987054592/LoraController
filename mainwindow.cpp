@@ -2,23 +2,19 @@
 #include "ui_mainwindow.h"
 #include "navwidget.h"
 
-#include <QTimer>
-
 #include "commonoperation.h"
 #include <qDebug>
+
+#include "tcpmanager.h"
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
     initUi();
-
+    initTcp();
     showFullScreen();
-
-    QTimer::singleShot(0, this, [this]() {
-        int h = ui->centralwidget->height();
-        ui->splitter->setSizes({h * 9 / 10, h / 10});
-    });
 }
 
 MainWindow::~MainWindow()
@@ -53,7 +49,19 @@ void MainWindow::initUi() {
         default:
             break;
         }
+    });
+}
 
-
+void MainWindow::initTcp() {
+    // 设备上线/离线/握手绑定：UI 只做状态呈现。
+    // 握手查询(DEV_INFO_REQ)由 LoraService 收到上线事件后自动下发, UI 不重复发协议命令
+    connect(TcpInstance(), &TcpManager::deviceConnected, this, [](const loraDeviceStruct &dev) {
+        qDebug() << "设备上线, 临时ID:" << dev.id;
+    });
+    connect(TcpInstance(), &TcpManager::deviceDisconnected, this, [](const loraDeviceStruct &dev) {
+        qDebug() << "设备离线, ID:" << dev.id;
+    });
+    connect(TcpInstance(), &TcpManager::deviceBound, this, [](const loraDeviceStruct &, const loraDeviceStruct &newDev) {
+        qDebug() << "设备握手完成, 真实ID:" << newDev.id;
     });
 }

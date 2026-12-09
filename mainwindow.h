@@ -20,6 +20,7 @@ private:
     Ui::MainWindow *ui;
 
     void initUi();
+    void initTcp();
 
 };
 #endif // MAINWINDOW_H

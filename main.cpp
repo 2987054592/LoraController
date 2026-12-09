@@ -2,7 +2,7 @@
 
 #include <QApplication>
 #include <QFile>
-
+#include "tcpmanager.h"
 int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
@@ -15,5 +15,6 @@ int main(int argc, char *argv[])
 
     MainWindow w;
     w.show();
+    TcpInstance()->startServer(23);
     return QApplication::exec();
 }

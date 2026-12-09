@@ -59,7 +59,14 @@
         </widget>
        </widget>
       </widget>
-      <widget class="NavWidget" name="navWidget" native="true"/>
+      <widget class="NavWidget" name="navWidget" native="true">
+       <property name="minimumSize">
+        <size>
+         <width>0</width>
+         <height>130</height>
+        </size>
+       </property>
+      </widget>
      </widget>
     </item>
    </layout>
