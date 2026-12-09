@@ -7,14 +7,14 @@
 #include "loracommonstruct.h"
 
 class LoraService;
+class TcpTransport;
 
-// 管理门面：对 UI 暴露业务能力，只持有协议层
-// 依赖方向: TcpManager → LoraService → TcpTransport（单向无环）
+// 网络栈管理器：持有 TcpTransport + LoraService，对上层提供连接/设备能力
 class TcpManager : public QObject
 {
     Q_OBJECT
 public:
-    static TcpManager *instance();
+    explicit TcpManager(QObject *parent = nullptr);
 
     bool startServer(quint16 port);
     void stopServer();
@@ -22,7 +22,7 @@ public:
     int  deviceCount() const;
     QList<loraDeviceStruct> devices() const;
 
-    // 业务入口：UI 只通过门面查设备信息，不直接接触协议层
+    // 设备信息查询：由 AppService 调用
     bool queryDeviceInfo(const loraDeviceStruct &device,
                          std::function<void(const Result<loraDeviceInfo> &)> cb = nullptr);
 
@@ -36,9 +36,8 @@ signals:
     void deviceInfoReceived(const loraDeviceStruct &device, const loraDeviceInfo &info);
 
 private:
-    explicit TcpManager(QObject *parent = nullptr);
-
+    TcpTransport *m_transport = nullptr;
     LoraService *m_service = nullptr;
 };
-TcpManager *TcpInstance();
+
 #endif // TCPMANAGER_H

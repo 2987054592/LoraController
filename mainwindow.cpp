@@ -1,20 +1,21 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 #include "navwidget.h"
+#include "scanpage.h"
 
 #include "commonoperation.h"
 #include <qDebug>
 
-#include "tcpmanager.h"
+#include "appservice.h"
 
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(AppService *appService, QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
+    , m_appService(appService)
 {
     ui->setupUi(this);
     initUi();
     initTcp();
-    showFullScreen();
 }
 
 MainWindow::~MainWindow()
@@ -50,18 +51,25 @@ void MainWindow::initUi() {
             break;
         }
     });
+
+    // 页面只拿 AppService，由 MainWindow 统一注入
+    ui->page_7->setAppService(m_appService);
 }
 
 void MainWindow::initTcp() {
+    if (!m_appService) {
+        return;
+    }
+
     // 设备上线/离线/握手绑定：UI 只做状态呈现。
-    // 握手查询(DEV_INFO_REQ)由 LoraService 收到上线事件后自动下发, UI 不重复发协议命令
-    connect(TcpInstance(), &TcpManager::deviceConnected, this, [](const loraDeviceStruct &dev) {
+    // 握手查询(DEV_INFO_REQ)由协议层收到上线事件后自动下发, UI 不重复发协议命令
+    connect(m_appService, &AppService::deviceConnected, this, [](const loraDeviceStruct &dev) {
         qDebug() << "设备上线, 临时ID:" << dev.id;
     });
-    connect(TcpInstance(), &TcpManager::deviceDisconnected, this, [](const loraDeviceStruct &dev) {
+    connect(m_appService, &AppService::deviceDisconnected, this, [](const loraDeviceStruct &dev) {
         qDebug() << "设备离线, ID:" << dev.id;
     });
-    connect(TcpInstance(), &TcpManager::deviceBound, this, [](const loraDeviceStruct &, const loraDeviceStruct &newDev) {
+    connect(m_appService, &AppService::deviceBound, this, [](const loraDeviceStruct &, const loraDeviceStruct &newDev) {
         qDebug() << "设备握手完成, 真实ID:" << newDev.id;
     });
 }

@@ -53,7 +53,4 @@ private:
     QMap<loraDeviceStruct, QTcpSocket *> m_clients;   // 设备 -> 对应连接
 };
 
-// 全局单例：唯一 socket 资源持有者
-TcpTransport *TcpTransportInstance();
-
 #endif // TCPTRANSPORT_H

@@ -21,6 +21,11 @@ ScanPage::~ScanPage()
     delete ui;
 }
 
+void ScanPage::setAppService(AppService *service)
+{
+    ui->scanDetectTab->setAppService(service);
+}
+
 void ScanPage::addScan(const scanStruct &info) { ui->scanDetectTab->addScan(info); }
 void ScanPage::removeScanAt(int row)          { ui->scanDetectTab->removeScanAt(row); }
 int ScanPage::scanCount() const               { return ui->scanDetectTab->scanCount(); }

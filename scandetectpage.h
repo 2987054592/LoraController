@@ -6,6 +6,7 @@
 #include "commonoperation.h"
 #include "scanstruct.h"
 class lorascanmodel;
+class AppService;
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -27,6 +28,8 @@ public:
     std::optional<scanStruct> scanAt(int row) const;
     lorascanmodel *scanModel() const;
 
+    void setAppService(AppService *service);
+
 signals:
     void operationClicked(int row, const commonoperation &operation);
 
@@ -37,6 +40,7 @@ private slots:
 private:
     Ui::ScanDetectPage *ui;
     lorascanmodel *m_scanModel = nullptr;
+    AppService *m_appService = nullptr;
     void InitPagehelper();
     void InitUi();
 };

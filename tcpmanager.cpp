@@ -1,25 +1,15 @@
 #include "tcpmanager.h"
 #include "loraservice.h"
+#include "tcptransport.h"
 
 #include <utility>
-
-// 兼容旧入口：原 tcpmanager *TcpInstance() 调用点不用改
-TcpManager *TcpInstance()
-{
-    return TcpManager::instance();
-}
-
-TcpManager *TcpManager::instance()
-{
-    static TcpManager mgr;
-    return &mgr;
-}
 
 TcpManager::TcpManager(QObject *parent)
     : QObject(parent)
 {
-    // 门面只持有协议层；传输层由 LoraService 单例自持，不把底层暴露到门面
-    m_service = new LoraService(this);
+    // 网络栈：TcpManager 同时拥有 transport 和协议层，LoraService 只使用 transport
+    m_transport = new TcpTransport(this);
+    m_service = new LoraService(m_transport, this);
 
     // 把协议层的对外事件翻译成面向 UI 的信号
     connect(m_service, &LoraService::clientConnected,
@@ -36,27 +26,27 @@ TcpManager::TcpManager(QObject *parent)
 
 bool TcpManager::startServer(quint16 port)
 {
-    return m_service->startListen(port);
+    return m_transport->startListen(port);
 }
 
 void TcpManager::stopServer()
 {
-    m_service->stopListen();
+    m_transport->stopListen();
 }
 
 bool TcpManager::isRunning() const
 {
-    return m_service->isListening();
+    return m_transport->isListening();
 }
 
 int TcpManager::deviceCount() const
 {
-    return m_service->clientCount();
+    return m_transport->clientCount();
 }
 
 QList<loraDeviceStruct> TcpManager::devices() const
 {
-    return m_service->devices();
+    return m_transport->devices();
 }
 
 bool TcpManager::queryDeviceInfo(const loraDeviceStruct &device,

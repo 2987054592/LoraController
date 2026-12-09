@@ -3,7 +3,7 @@
 
 #include "ctable.h"
 #include "lorascanmodel.h"
-#include "tcpmanager.h"
+#include "appservice.h"
 
 #include <QDebug>
 ScanDetectPage::ScanDetectPage(QWidget *parent)
@@ -41,17 +41,26 @@ std::optional<scanStruct> ScanDetectPage::scanAt(int row) const {
 }
 lorascanmodel *ScanDetectPage::scanModel() const    { return m_scanModel; }
 
+void ScanDetectPage::setAppService(AppService *service)
+{
+    m_appService = service;
+}
+
 /* 查看设备状态：对全部在线设备逐一发起设备信息查询（每台带独立回调） */
 void ScanDetectPage::onQueryDeviceInfoClicked()
 {
-    const QList<loraDeviceStruct> devs = TcpInstance()->devices();
+    if (!m_appService) {
+        return;
+    }
+
+    const QList<loraDeviceStruct> devs = m_appService->devices();
     if (devs.isEmpty()) {
         qDebug() << "[ScanDetectPage] 没有在线设备";
         return;
     }
 
     for (const loraDeviceStruct &dev : devs) {
-        TcpInstance()->queryDeviceInfo(dev,
+        m_appService->queryDeviceInfo(dev,
             [this, dev](const Result<loraDeviceInfo> &r) {
                 if (!r.isOk) {
                     qDebug() << "[ScanDetectPage] 设备" << dev.id << "查询失败, err:" << r.errorCode;

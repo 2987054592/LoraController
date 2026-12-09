@@ -11,6 +11,8 @@ INCLUDEPATH += $$PWD $$PWD/3rdparty/qcustomplot
 
 
 SOURCES += \
+    appmanager.cpp \
+    appservice.cpp \
     commonoperation.cpp \
     ctable.cpp \
     guardcapturepage.cpp \
@@ -29,6 +31,8 @@ SOURCES += \
     tcpmanager.cpp
 
 HEADERS += \
+    appmanager.h \
+    appservice.h \
     commonoperation.h \
     ctable.h \
     guardcapturepage.h \

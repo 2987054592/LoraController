@@ -1,11 +1,5 @@
 #include "tcptransport.h"
 
-TcpTransport *TcpTransportInstance()
-{
-    static TcpTransport inst;
-    return &inst;
-}
-
 TcpTransport::TcpTransport(QObject *parent)
     : QObject(parent)
     , m_server(new QTcpServer(this))

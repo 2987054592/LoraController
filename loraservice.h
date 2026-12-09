@@ -11,7 +11,8 @@
 
 #include "loracommonstruct.h"
 #include "lorapayload.h"
-#include "tcptransport.h"
+
+class TcpTransport;
 
 // 协议层：组帧/拆帧 + 会话能力(监听/设备管理/握手换绑)
 // 单向持有底层 TcpTransport；manager 与 UI 都不直接碰 transport
@@ -32,14 +33,7 @@ private:
     };
 
 public:
-    explicit LoraService(QObject *parent = nullptr);
-
-    // ---- 会话能力（转发给 transport，上层不需要知道传输细节）----
-    bool startListen(quint16 port);
-    void stopListen();
-    bool isListening() const;
-    int  clientCount() const;
-    QList<loraDeviceStruct> devices() const;
+    explicit LoraService(TcpTransport *transport, QObject *parent = nullptr);
 
     // 主动查询设备信息：只查询资料，不绑定设备 ID。
     bool queryDeviceInfo(const loraDeviceStruct &device,

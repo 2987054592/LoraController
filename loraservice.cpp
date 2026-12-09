@@ -1,9 +1,11 @@
 #include "loraservice.h"
+#include "tcptransport.h"
 
-LoraService::LoraService(QObject *parent)
+LoraService::LoraService(TcpTransport *transport, QObject *parent)
     : QObject(parent)
-    , m_transport(TcpTransportInstance())   // 单例：传输资源唯一
+    , m_transport(transport)
 {
+    Q_ASSERT(m_transport);
     // 桥接底层：连接/断开/数据/错误 → 翻译成对外事件
     connect(m_transport, &TcpTransport::clientConnected,
             this, &LoraService::onClientConnected);
@@ -25,33 +27,6 @@ LoraService::LoraService(QObject *parent)
 void LoraService::registerHandler(ap_lora_packet_type_t type, RspHandler handler)
 {
     m_handlers.insert(type, std::move(handler));
-}
-
-/* ============ 会话能力（转发给 transport，上层不需要知道传输细节） ============ */
-
-bool LoraService::startListen(quint16 port)
-{
-    return m_transport->startListen(port);
-}
-
-void LoraService::stopListen()
-{
-    m_transport->stopListen();
-}
-
-bool LoraService::isListening() const
-{
-    return m_transport->isListening();
-}
-
-int LoraService::clientCount() const
-{
-    return m_transport->clientCount();
-}
-
-QList<loraDeviceStruct> LoraService::devices() const
-{
-    return m_transport->devices();
 }
 
 /* ============================ 握手链路 ============================ */
