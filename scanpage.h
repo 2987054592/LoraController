@@ -4,7 +4,7 @@
 #include <QTabWidget>
 #include <optional>
 #include "commonoperation.h"
-#include "scanstruct.h"
+#include "lorascanmodel.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui {

@@ -2,36 +2,53 @@
 #define APPSERVICE_H
 
 #include <QObject>
+#include <QString>
+#include <QList>
 #include <functional>
 
 #include "loracommonstruct.h"
 
+class DeviceManager;
 class TcpManager;
 
-// UI 用例入口：页面只依赖 AppService，不依赖 TcpManager/LoraService。
-// 后续的任务模板、开始/停止任务等用例也加在这里。
+// UI 展示用的设备摘要：只读，不作为命令句柄。
+struct DeviceSummary {
+    DeviceId id = 0;
+    bool online = false;
+    quint8 mcuId = 0;
+    QString fwVersion;
+    quint8 chipCount = 0;
+};
+
+// UI 用例入口：只暴露“查设备 / 开任务 / 停任务”等用例。
 class AppService : public QObject
 {
     Q_OBJECT
 public:
-    explicit AppService(TcpManager *tcp, QObject *parent = nullptr);
+    explicit AppService(DeviceManager *devices, TcpManager *tcp,
+                        QObject *parent = nullptr);
 
     bool isRunning() const;
     int  deviceCount() const;
-    QList<loraDeviceStruct> devices() const;
+    QList<DeviceSummary> devices() const;
 
-    bool queryDeviceInfo(const loraDeviceStruct &device,
-                         std::function<void(const Result<loraDeviceInfo> &)> cb = nullptr);
+    bool queryDeviceInfo(DeviceId id,
+                         std::function<void(bool ok, int errorCode,
+                                            const DeviceSummary &info)> cb);
 
 signals:
-    void deviceConnected(const loraDeviceStruct &device);
-    void deviceDisconnected(const loraDeviceStruct &device);
+    void deviceAdded(DeviceId id);
+    void deviceRemoved(DeviceId id);
+    void deviceBound(DeviceId id);
+    void deviceInfoChanged(DeviceId id);
+    void hitReceived(const HitSummary &hit);
+    void taskFinished(const TaskSummary &task);
+    void taskAborted(DeviceId id, quint8 chip, int errorCode);
     void listenError(const QString &errorString);
-    void deviceBound(const loraDeviceStruct &oldDev, const loraDeviceStruct &newDev);
-    void deviceInfoReceived(const loraDeviceStruct &device, const loraDeviceInfo &info);
 
 private:
-    TcpManager *m_tcp = nullptr;   // 使用，不拥有
+    DeviceManager *m_devices = nullptr;   // 使用，不拥有
+    TcpManager *m_tcp = nullptr;          // 使用，不拥有
 };
 
 #endif // APPSERVICE_H

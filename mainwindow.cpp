@@ -62,14 +62,14 @@ void MainWindow::initTcp() {
     }
 
     // 设备上线/离线/握手绑定：UI 只做状态呈现。
-    // 握手查询(DEV_INFO_REQ)由协议层收到上线事件后自动下发, UI 不重复发协议命令
-    connect(m_appService, &AppService::deviceConnected, this, [](const loraDeviceStruct &dev) {
-        qDebug() << "设备上线, 临时ID:" << dev.id;
+    // 握手查询由 DeviceManager 在连接后自动下发，UI 不重复发协议命令
+    connect(m_appService, &AppService::deviceAdded, this, [](DeviceId id) {
+        qDebug() << "设备上线, ID:" << id;
     });
-    connect(m_appService, &AppService::deviceDisconnected, this, [](const loraDeviceStruct &dev) {
-        qDebug() << "设备离线, ID:" << dev.id;
+    connect(m_appService, &AppService::deviceRemoved, this, [](DeviceId id) {
+        qDebug() << "设备离线, ID:" << id;
     });
-    connect(m_appService, &AppService::deviceBound, this, [](const loraDeviceStruct &, const loraDeviceStruct &newDev) {
-        qDebug() << "设备握手完成, 真实ID:" << newDev.id;
+    connect(m_appService, &AppService::deviceBound, this, [](DeviceId id) {
+        qDebug() << "设备握手完成, 真实ID:" << id;
     });
 }

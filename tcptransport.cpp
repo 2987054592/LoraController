@@ -1,5 +1,8 @@
 #include "tcptransport.h"
 
+#include <QHostAddress>
+#include <QVariant>
+
 TcpTransport::TcpTransport(QObject *parent)
     : QObject(parent)
     , m_server(new QTcpServer(this))
@@ -36,100 +39,92 @@ int TcpTransport::clientCount() const
     return m_clients.size();
 }
 
-QList<loraDeviceStruct> TcpTransport::devices() const
+QList<ConnectionId> TcpTransport::connections() const
 {
     return m_clients.keys();
 }
 
-void TcpTransport::onNewConnection()
+bool TcpTransport::sendRaw(ConnectionId id, const QByteArray &frame)
 {
-    while (QTcpSocket *sock = m_server->nextPendingConnection()) {
-        // 临时设备编号：握手换绑完成前先用它当 key。
-        // 取当前未被占用的最小编号，避免与已换绑的真实 ID 撞车
-        loraDeviceStruct dev;
-        dev.id = allocTempId();
-        dev.online = 1;
-        m_clients.insert(dev, sock);
-
-        connect(sock, &QTcpSocket::disconnected, this, &TcpTransport::onClientDisconnect);
-        connect(sock, &QTcpSocket::readyRead, this, &TcpTransport::onClientReadyRead);
-
-        emit clientConnected(dev);
-    }
-}
-
-/* 返回当前映射中未占用的最小设备编号(从1起) */
-quint8 TcpTransport::allocTempId() const
-{
-    quint8 id = 1;
-    while (m_clients.contains(loraDeviceStruct{id, 0}))
-        ++id;
-    return id;
-}
-
-void TcpTransport::onClientDisconnect()
-{
-    QTcpSocket *sock = qobject_cast<QTcpSocket *>(sender());
-    if (!sock)
-        return;
-
-    const loraDeviceStruct dev = m_clients.key(sock, loraDeviceStruct());
-    m_clients.remove(dev);
-    sock->deleteLater();
-    emit clientDisconnected(dev);
-}
-
-void TcpTransport::onClientReadyRead()
-{
-    QTcpSocket *sock = qobject_cast<QTcpSocket *>(sender());
-    if (!sock)
-        return;
-
-    const loraDeviceStruct dev = m_clients.key(sock, loraDeviceStruct());
-    emit dataReceived(dev, sock->readAll());
-}
-
-bool TcpTransport::sendRaw(const loraDeviceStruct &device, const QByteArray &frame)
-{
-    QTcpSocket *sock = m_clients.value(device, nullptr);
-    if (!sock || sock->state() != QAbstractSocket::ConnectedState)
-        return false;
-
-    sock->write(frame);
-    return true;
-}
-
-bool TcpTransport::rebindDevice(const loraDeviceStruct &oldDev, const loraDeviceStruct &newDev)
-{
-    QTcpSocket *sock = m_clients.take(oldDev);
-    if (!sock)
-        return false;
-
-    // 新 ID 已被另一台占用：身份冲突，恢复原 key，由上层决定处理
-    if (m_clients.contains(newDev)) {
-        m_clients.insert(oldDev, sock);
+    QTcpSocket *socket = m_clients.value(id, nullptr);
+    if (!socket || socket->state() != QAbstractSocket::ConnectedState) {
         return false;
     }
-
-    m_clients.insert(newDev, sock);
-    emit deviceRebound(oldDev, newDev);
-    return true;
+    return socket->write(frame) == frame.size();
 }
 
-void TcpTransport::closeClient(const loraDeviceStruct &device)
+void TcpTransport::closeClient(ConnectionId id)
 {
-    QTcpSocket *sock = m_clients.take(device);
-    if (sock) {
-        sock->disconnectFromHost();
-        sock->deleteLater();
+    if (QTcpSocket *socket = m_clients.value(id, nullptr)) {
+        socket->disconnectFromHost();
     }
 }
 
 void TcpTransport::closeAllClients()
 {
-    for (QTcpSocket *sock : qAsConst(m_clients)) {
-        sock->disconnectFromHost();
-        sock->deleteLater();
+    const QList<QTcpSocket *> sockets = m_clients.values();
+    for (QTcpSocket *socket : sockets) {
+        if (socket) {
+            socket->disconnectFromHost();
+        }
     }
-    m_clients.clear();
+}
+
+ConnectionId TcpTransport::allocConnectionId()
+{
+    for (;;) {
+        const ConnectionId id = m_nextConnectionId++;
+        if (id != 0 && !m_clients.contains(id)) {
+            return id;
+        }
+    }
+}
+
+void TcpTransport::onNewConnection()
+{
+    while (m_server->hasPendingConnections()) {
+        QTcpSocket *socket = m_server->nextPendingConnection();
+        if (!socket) {
+            continue;
+        }
+
+        socket->setParent(this);
+        const ConnectionId id = allocConnectionId();
+        socket->setProperty("connectionId", QVariant::fromValue<qulonglong>(id));
+        m_clients.insert(id, socket);
+
+        connect(socket, &QTcpSocket::readyRead,
+                this, &TcpTransport::onClientReadyRead);
+        connect(socket, &QTcpSocket::disconnected,
+                this, &TcpTransport::onClientDisconnect);
+
+        const QString peer = QString("%1:%2")
+                .arg(socket->peerAddress().toString())
+                .arg(socket->peerPort());
+        emit clientConnected(id, peer);
+    }
+}
+
+void TcpTransport::onClientDisconnect()
+{
+    auto *socket = qobject_cast<QTcpSocket *>(sender());
+    if (!socket) {
+        return;
+    }
+
+    const ConnectionId id = socket->property("connectionId").toULongLong();
+    m_clients.remove(id);
+    emit clientDisconnected(id);
+    socket->deleteLater();
+}
+
+void TcpTransport::onClientReadyRead()
+{
+    auto *socket = qobject_cast<QTcpSocket *>(sender());
+    if (!socket) {
+        return;
+    }
+
+    const ConnectionId id = socket->property("connectionId").toULongLong();
+    emit dataReceived(id, socket->readAll());
 }

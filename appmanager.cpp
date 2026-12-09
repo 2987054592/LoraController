@@ -1,6 +1,7 @@
 #include "appmanager.h"
 
 #include "appservice.h"
+#include "devicemanager.h"
 #include "tcpmanager.h"
 #include "mainwindow.h"
 
@@ -11,7 +12,8 @@ AppManager::AppManager(QObject *parent)
     : QObject(parent)
 {
     m_tcpManager = new TcpManager(this);
-    m_appService = new AppService(m_tcpManager, this);
+    m_deviceManager = new DeviceManager(m_tcpManager->tcpService(), this);
+    m_appService = new AppService(m_deviceManager, m_tcpManager, this);
 }
 
 AppManager::~AppManager() = default;

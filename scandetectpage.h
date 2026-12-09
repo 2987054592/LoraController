@@ -4,7 +4,7 @@
 #include <QWidget>
 #include <optional>
 #include "commonoperation.h"
-#include "scanstruct.h"
+#include "lorascanmodel.h"
 class lorascanmodel;
 class AppService;
 

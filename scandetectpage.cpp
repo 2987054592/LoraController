@@ -53,24 +53,23 @@ void ScanDetectPage::onQueryDeviceInfoClicked()
         return;
     }
 
-    const QList<loraDeviceStruct> devs = m_appService->devices();
+    const QList<DeviceSummary> devs = m_appService->devices();
     if (devs.isEmpty()) {
         qDebug() << "[ScanDetectPage] 没有在线设备";
         return;
     }
 
-    for (const loraDeviceStruct &dev : devs) {
-        m_appService->queryDeviceInfo(dev,
-            [this, dev](const Result<loraDeviceInfo> &r) {
-                if (!r.isOk) {
-                    qDebug() << "[ScanDetectPage] 设备" << dev.id << "查询失败, err:" << r.errorCode;
+    for (const DeviceSummary &dev : devs) {
+        m_appService->queryDeviceInfo(dev.id,
+            [dev](bool ok, int errorCode, const DeviceSummary &info) {
+                if (!ok) {
+                    qDebug() << "[ScanDetectPage] 设备" << dev.id
+                             << "查询失败, err:" << errorCode;
                     return;
                 }
-                const char *ver = r.data.fwVersion;
-                const int verLen = qstrnlen(ver, sizeof(r.data.fwVersion));   // 截到第一个 '\0', 不越界
                 qDebug() << "[ScanDetectPage] 设备" << dev.id
-                         << " MCU_ID=" << r.data.mcuId
-                         << " 固件版本=" << QString::fromLocal8Bit(ver, verLen);
+                         << " MCU_ID=" << info.mcuId
+                         << " 固件版本=" << info.fwVersion;
             });
     }
 }

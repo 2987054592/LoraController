@@ -1,12 +1,13 @@
 #ifndef LORACOMMONSTRUCT_H
 #define LORACOMMONSTRUCT_H
 #include <qglobal.h>
+#include <QByteArray>
+#include <variant>
 
-struct loraDeviceStruct {
-    quint8 id; //设备ID
-    quint8 online; //是否在线(0/1)
-};
-bool operator<(const loraDeviceStruct &a, const loraDeviceStruct &b);
+#include "lorapayload.h"
+
+using ConnectionId = quint64;   // TCP 连接句柄
+using DeviceId     = quint8;    // MCU 上报的真实 ID，0 表示未绑定
 
 #pragma pack(push, 1)
 /* 设备信息上报 payload：与 MCU 端 lora_device_info_t 完全一致, 定长 57B
@@ -62,6 +63,61 @@ typedef enum {
     AP_PACKET_TX_STOP_RSP,
     AP_PACKET_UNKNOWN = 0xFF
 } ap_lora_packet_type_t;
+
+// 出站能力契约：只负责把一帧写到底层传输。
+// LoraDevice 只依赖它，不依赖 TcpService 具体实现。
+class IFrameSender {
+public:
+    virtual ~IFrameSender() = default;
+    virtual bool sendFrame(ConnectionId id, ap_lora_packet_type_t type,
+                           quint16 seq, const QByteArray &payload) = 0;
+};
+
+// 协议层完整解码后的类型化 payload。
+using LoraPayload = std::variant<
+    std::monostate,
+    loraDeviceInfo,
+    lora_ap_stat_t,
+    lora_ap_hit_t,
+    lora_ap_tx_stat_t,
+    lora_ap_ch_status_t
+>;
+
+// 协议层交给设备层的统一消息：payload 已经解码，设备层不再碰字节。
+struct LoraMessage {
+    ConnectionId connId = 0;
+    ap_lora_packet_type_t type = AP_PACKET_UNKNOWN;
+    quint16 seq = 0;
+    bool    isOk = false;
+    quint8  mcuId = 0;
+    quint8  errorCode = 0;
+    LoraPayload payload;
+};
+
+// 设备服务向上发布的领域事件：UI 可直接消费，不暴露协议结构。
+struct HitSummary {
+    DeviceId id = 0;
+    quint8 chip = 0;
+    quint32 freqHz = 0;
+    quint8 sf = 0;
+    quint8 bw = 0;
+    qint16 rssi = 0;
+    qint8 snr = 0;
+    quint16 tag = 0;
+    quint32 lastSeenMs = 0;
+    quint8 frameCnt = 0;
+};
+
+struct TaskSummary {
+    DeviceId id = 0;
+    quint8 chip = 0;
+    quint8 phase = 0;
+    quint8 result = 0;
+    quint32 hits = 0;
+    quint32 roundCnt = 0;
+    quint32 roundLimit = 0;
+    quint8 errCode = 0;
+};
 
 /* ==== 发送请求壳(上位机→MCU) ====
  * 对齐发送帧: AP_HEADER(8B) + payload(T) */

@@ -5,6 +5,7 @@
 #include <memory>
 
 class TcpManager;
+class DeviceManager;
 class AppService;
 class MainWindow;
 
@@ -22,6 +23,7 @@ private:
     void loadStyleSheet();
 
     TcpManager *m_tcpManager = nullptr;
+    DeviceManager *m_deviceManager = nullptr;
     AppService *m_appService = nullptr;
     std::unique_ptr<MainWindow> m_window;
 };

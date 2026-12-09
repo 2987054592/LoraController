@@ -15,11 +15,12 @@ SOURCES += \
     appservice.cpp \
     commonoperation.cpp \
     ctable.cpp \
+    devicemanager.cpp \
+    deviceservice.cpp \
     guardcapturepage.cpp \
     keymonitorpage.cpp \
-    loracommonstruct.cpp \
+    loradevice.cpp \
     lorascanmodel.cpp \
-    loraservice.cpp \
     main.cpp \
     mainwindow.cpp \
     navwidget.cpp \
@@ -27,6 +28,7 @@ SOURCES += \
     scandetectpage.cpp \
     scanpage.cpp \
     tcptransport.cpp \
+    tcpservice.cpp \
     3rdparty/qcustomplot/qcustomplot.cpp \
     tcpmanager.cpp
 
@@ -35,19 +37,21 @@ HEADERS += \
     appservice.h \
     commonoperation.h \
     ctable.h \
+    devicemanager.h \
+    deviceservice.h \
     guardcapturepage.h \
     keymonitorpage.h \
     loracommonstruct.h \
+    loradevice.h \
     lorapayload.h \
-    scanstruct.h \
     lorascanmodel.h \
-    loraservice.h \
     mainwindow.h \
     navwidget.h \
     pagehelper.h \
     scandetectpage.h \
     scanpage.h \
     tcptransport.h \
+    tcpservice.h \
     3rdparty/qcustomplot/qcustomplot.h \
     tcpmanager.h
 
