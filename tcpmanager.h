@@ -2,6 +2,7 @@
 #define TCPMANAGER_H
 
 #include <QObject>
+#include <functional>
 
 #include "loracommonstruct.h"
 
@@ -21,8 +22,9 @@ public:
     int  deviceCount() const;
     QList<loraDeviceStruct> devices() const;
 
-    // 业务入口：协议层能力都经由它（组帧/拆帧/命令封装）
-    LoraService *service() const;
+    // 业务入口：UI 只通过门面查设备信息，不直接接触协议层
+    bool queryDeviceInfo(const loraDeviceStruct &device,
+                         std::function<void(const Result<loraDeviceInfo> &)> cb = nullptr);
 
 signals:
     void deviceConnected(const loraDeviceStruct &device);

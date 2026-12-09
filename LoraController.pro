@@ -35,6 +35,7 @@ HEADERS += \
     keymonitorpage.h \
     loracommonstruct.h \
     lorapayload.h \
+    scanstruct.h \
     lorascanmodel.h \
     loraservice.h \
     mainwindow.h \

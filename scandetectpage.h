@@ -4,8 +4,7 @@
 #include <QWidget>
 #include <optional>
 #include "commonoperation.h"
-#include "loracommonstruct.h"
-#include "loraservice.h"
+#include "scanstruct.h"
 class lorascanmodel;
 
 QT_BEGIN_NAMESPACE

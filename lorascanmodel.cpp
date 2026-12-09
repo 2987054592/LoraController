@@ -21,7 +21,7 @@ QVariant lorascanmodel::data(const QModelIndex &index, int role) const {
         const scanStruct &info = m_scanList.at(index.row());
         switch (index.column()) {
         case HzColumn:
-            return info.hz;
+            return QString::number(info.freq_hz / 1000000.0, 'f', 3) + " MHz";
         case SfColumn:
             return info.sf;
         case LevelColumn:
@@ -98,7 +98,7 @@ void lorascanmodel::sort(int column, Qt::SortOrder order) {
         [column, order](const scanStruct &a, const scanStruct &b) {
             bool less = false;
             switch (column) {
-            case HzColumn:             less = a.hz < b.hz; break;
+            case HzColumn:             less = a.freq_hz < b.freq_hz; break;
             case SfColumn:             less = a.sf < b.sf; break;
             case LevelColumn:          less = a.level < b.level; break;
             case FirstCaptureColumn:   less = a.first_capture_time < b.first_capture_time; break;

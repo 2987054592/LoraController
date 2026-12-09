@@ -1,6 +1,8 @@
 #include "tcpmanager.h"
 #include "loraservice.h"
 
+#include <utility>
+
 // 兼容旧入口：原 tcpmanager *TcpInstance() 调用点不用改
 TcpManager *TcpInstance()
 {
@@ -57,7 +59,8 @@ QList<loraDeviceStruct> TcpManager::devices() const
     return m_service->devices();
 }
 
-LoraService *TcpManager::service() const
+bool TcpManager::queryDeviceInfo(const loraDeviceStruct &device,
+                                 std::function<void(const Result<loraDeviceInfo> &)> cb)
 {
-    return m_service;
+    return m_service && m_service->queryDeviceInfo(device, std::move(cb));
 }

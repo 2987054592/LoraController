@@ -26,26 +26,6 @@ ScanDetectPage::ScanDetectPage(QWidget *parent)
     // 查看设备状态按钮 → 查第一个在线设备（主动查询, 不绑 ID）
     connect(ui->pushButton_2, &QPushButton::clicked,
             this, &ScanDetectPage::onQueryDeviceInfoClicked);
-
-    // ── 演示/测试数据（后续由通信模块写入真实数据时删除）──
-    scanStruct s;
-    s.hz = 915;
-    s.sf = 7;
-    s.level = 60;
-    s.capture_count = 3;
-    s.first_capture_time = 10000;
-    s.finally_capture_time = 100000;
-    s.key_monitoring = 1;
-    m_scanModel->addScan(s);
-
-    s.hz = 920;
-    s.sf = 5;
-    s.level = 80;
-    s.capture_count = 5;
-    s.key_monitoring = 0;
-    s.first_capture_time = 50000;
-    s.finally_capture_time = 500000;
-    m_scanModel->addScan(s);
 }
 
 ScanDetectPage::~ScanDetectPage()
@@ -71,7 +51,7 @@ void ScanDetectPage::onQueryDeviceInfoClicked()
     }
 
     for (const loraDeviceStruct &dev : devs) {
-        TcpInstance()->service()->queryDeviceInfo(dev,
+        TcpInstance()->queryDeviceInfo(dev,
             [this, dev](const Result<loraDeviceInfo> &r) {
                 if (!r.isOk) {
                     qDebug() << "[ScanDetectPage] 设备" << dev.id << "查询失败, err:" << r.errorCode;

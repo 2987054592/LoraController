@@ -4,7 +4,7 @@
 #include <QObject>
 #include <QAbstractTableModel>
 #include <optional>
-#include "loracommonstruct.h"
+#include "scanstruct.h"
 class lorascanmodel : public QAbstractTableModel
 {
     Q_OBJECT

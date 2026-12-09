@@ -41,18 +41,6 @@ public:
     int  clientCount() const;
     QList<loraDeviceStruct> devices() const;
 
-    // 通用发送薄壳：模板留 .h，真正组帧逻辑在 cpp 的 sendPacket
-    // 只用于不需要 ACK 的裸发送；有应答的命令走 sendQuery / startChannelTask
-    template<typename T>
-    bool sendData(const loraDeviceStruct &device, const Request<T> &r)
-    {
-        const quint16 seq = allocSeq();
-        if (seq == 0) {
-            return false;
-        }
-        return sendPacket(device, r.type, &r.data, static_cast<int>(sizeof(T)), seq);
-    }
-
     // 主动查询设备信息：只查询资料，不绑定设备 ID。
     bool queryDeviceInfo(const loraDeviceStruct &device,
                          std::function<void(const Result<loraDeviceInfo> &)> cb = nullptr);
@@ -235,6 +223,17 @@ private:
     // 应答处理函数：消费一帧指定 type 的应答
     using RspHandler = std::function<bool(const loraDeviceStruct &, const PendingFrame &)>;
     void registerHandler(ap_lora_packet_type_t type, RspHandler handler);
+
+    // 不登记 ACK 的裸发送，只允许协议层内部使用
+    template<typename T>
+    bool sendNoAckRaw(const loraDeviceStruct &device, const Request<T> &r)
+    {
+        const quint16 seq = allocSeq();
+        if (seq == 0) {
+            return false;
+        }
+        return sendPacket(device, r.type, &r.data, static_cast<int>(sizeof(T)), seq);
+    }
 
     // ---- 各应答的具体处理器 ----
     bool handleDevInfoRsp(const loraDeviceStruct &device, const PendingFrame &frame);
