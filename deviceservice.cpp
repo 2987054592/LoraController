@@ -122,12 +122,6 @@ bool DeviceService::sendTask(LoraDevice *dev, ap_lora_packet_type_t type,
     return true;
 }
 
-bool DeviceService::startCad(LoraDevice *dev, quint8 chip,
-                             const lora_ap_cad_req_t &req,
-                             std::function<void(bool, int)> cb)
-{
-    return sendTask(dev, AP_PACKET_CAD_REQ, chip, &req, sizeof(req), std::move(cb));
-}
 
 /* 领域请求 → wire 结构：只做字段搬运，派生量留 0 由固件重算。 */
 bool DeviceService::startScan(LoraDevice *dev, const ScanRequest &req,
@@ -151,8 +145,7 @@ bool DeviceService::startScan(LoraDevice *dev, const ScanRequest &req,
             wire.cfg.group[i].sf[j] = g.sf.at(j);
         }
     }
-
-    return startCad(dev, wire.chip, wire, std::move(cb));
+    return sendTask(dev, AP_PACKET_CAD_REQ, wire.chip, &wire, sizeof(wire), std::move(cb));
 }
 
 bool DeviceService::startMonitor(LoraDevice *dev, quint8 chip,
