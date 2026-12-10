@@ -24,8 +24,8 @@ public:
                        std::function<void(bool ok, int errorCode,
                                           const lora_ap_ch_status_t &status)> cb = nullptr);
 
-    bool startCad(LoraDevice *dev, quint8 chip, const lora_ap_cad_req_t &req,
-                  std::function<void(bool ok, int errorCode)> cb = nullptr);
+    bool startScan(LoraDevice *dev, const ScanRequest &req,
+                   std::function<void(bool ok, int errorCode)> cb = nullptr);
     bool startMonitor(LoraDevice *dev, quint8 chip, const lora_ap_mg_req_t &req,
                       std::function<void(bool ok, int errorCode)> cb = nullptr);
     bool startGuard(LoraDevice *dev, quint8 chip, const lora_ap_mg_req_t &req,
@@ -36,6 +36,9 @@ public:
     bool stopTx(LoraDevice *dev, quint8 chip);
 
 private:
+    // CAD 是 scan 的内部实现，不对外暴露。
+    bool startCad(LoraDevice *dev, quint8 chip, const lora_ap_cad_req_t &req,
+                  std::function<void(bool ok, int errorCode)> cb = nullptr);
     bool sendTask(LoraDevice *dev, ap_lora_packet_type_t type, quint8 chip,
                   const void *payload, int len,
                   std::function<void(bool ok, int errorCode)> cb);

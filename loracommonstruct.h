@@ -2,9 +2,14 @@
 #define LORACOMMONSTRUCT_H
 #include <qglobal.h>
 #include <QByteArray>
+#include <QVector>
 #include <variant>
 
 #include "lorapayload.h"
+
+/* 当前固件实际芯片数量：dev 分支 2 芯片（1=SX1262，5=LLCC68）。
+ * 仅用于设备侧默认通道数，不改变 CH_STATUS 协议里固定的 4 个槽位。 */
+#define LORA_CHIP_COUNT 2
 
 using ConnectionId = quint64;   // TCP 连接句柄
 using DeviceId     = quint8;    // MCU 上报的真实 ID，0 表示未绑定
@@ -117,6 +122,22 @@ struct TaskSummary {
     quint32 roundCnt = 0;
     quint32 roundLimit = 0;
     quint8 errCode = 0;
+};
+
+/* 扫描领域请求：UI 与服务层之间的参数契约，不涉及 wire 结构。
+ * 由 DeviceService 在内部转换为 lora_ap_cad_req_t 后下发。 */
+struct ScanBwGroup {
+    quint8 bw = 0x04;            // 0x04/0x05/0x06 = 125/250/500K
+    QVector<quint8> sf;          // 5..12，最多 LORA_DYN_MAX_SF 个
+};
+
+struct ScanRequest {
+    quint8  chip = 1;            // dev 分支：1=SX1262，5=LLCC68
+    quint32 freqStartHz = 433000000;
+    quint32 freqStopHz  = 434000000;
+    quint32 freqStepHz  = 100000;
+    quint16 execTimes   = 1;     // CAD 必须 > 0
+    QVector<ScanBwGroup> groups; // 1..LORA_DYN_MAX_GROUP 组
 };
 
 /* ==== 发送请求壳(上位机→MCU) ====

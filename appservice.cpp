@@ -126,3 +126,20 @@ bool AppService::queryDeviceInfo(DeviceId id,
             }
         });
 }
+
+bool AppService::startScan(DeviceId id, const ScanRequest &req,
+                           std::function<void(bool, int)> cb)
+{
+    if (!m_devices || !m_devices->device(id)) {
+        return false;
+    }
+    return m_devices->startScan(id, req, std::move(cb));
+}
+
+bool AppService::stopTask(DeviceId id, quint8 chip)
+{
+    if (!m_devices || !m_devices->device(id)) {
+        return false;
+    }
+    return m_devices->stopChip(id, chip);
+}

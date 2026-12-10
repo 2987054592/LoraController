@@ -129,6 +129,32 @@ bool DeviceService::startCad(LoraDevice *dev, quint8 chip,
     return sendTask(dev, AP_PACKET_CAD_REQ, chip, &req, sizeof(req), std::move(cb));
 }
 
+/* 领域请求 → wire 结构：只做字段搬运，派生量留 0 由固件重算。 */
+bool DeviceService::startScan(LoraDevice *dev, const ScanRequest &req,
+                              std::function<void(bool, int)> cb)
+{
+    lora_ap_cad_req_t wire {};
+    wire.chip = req.chip;
+    wire.cfg.freq_start = req.freqStartHz;
+    wire.cfg.freq_stop  = req.freqStopHz;
+    wire.cfg.freq_step  = req.freqStepHz;
+    wire.cfg.exec_times = req.execTimes;
+
+    const int groupCnt = qMin(req.groups.size(), static_cast<int>(LORA_DYN_MAX_GROUP));
+    wire.cfg.n_group = static_cast<quint8>(groupCnt);
+    for (int i = 0; i < groupCnt; ++i) {
+        const ScanBwGroup &g = req.groups.at(i);
+        wire.cfg.group[i].bw = g.bw;
+        const int sfCnt = qMin(g.sf.size(), static_cast<int>(LORA_DYN_MAX_SF));
+        wire.cfg.group[i].n_sf = static_cast<quint8>(sfCnt);
+        for (int j = 0; j < sfCnt; ++j) {
+            wire.cfg.group[i].sf[j] = g.sf.at(j);
+        }
+    }
+
+    return startCad(dev, wire.chip, wire, std::move(cb));
+}
+
 bool DeviceService::startMonitor(LoraDevice *dev, quint8 chip,
                                  const lora_ap_mg_req_t &req,
                                  std::function<void(bool, int)> cb)

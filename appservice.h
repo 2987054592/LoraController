@@ -36,6 +36,11 @@ public:
                          std::function<void(bool ok, int errorCode,
                                             const DeviceSummary &info)> cb);
 
+    // 任务用例：Step 1 只暴露扫描启动与芯片停止，参数为领域结构。
+    bool startScan(DeviceId id, const ScanRequest &req,
+                   std::function<void(bool ok, int errorCode)> cb = nullptr);
+    bool stopTask(DeviceId id, quint8 chip);
+
 signals:
     void deviceAdded(DeviceId id);
     void deviceRemoved(DeviceId id);

@@ -32,8 +32,8 @@ public:
                        std::function<void(bool ok, int errorCode,
                                           const lora_ap_ch_status_t &status)> cb = nullptr);
 
-    bool startCad(DeviceId id, quint8 chip, const lora_ap_cad_req_t &req,
-                  std::function<void(bool ok, int errorCode)> cb = nullptr);
+    bool startScan(DeviceId id, const ScanRequest &req,
+                   std::function<void(bool ok, int errorCode)> cb = nullptr);
     bool startMonitor(DeviceId id, quint8 chip, const lora_ap_mg_req_t &req,
                       std::function<void(bool ok, int errorCode)> cb = nullptr);
     bool startGuard(DeviceId id, quint8 chip, const lora_ap_mg_req_t &req,

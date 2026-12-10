@@ -164,12 +164,11 @@ bool DeviceManager::queryChStatus(DeviceId id,
     return dev && m_deviceService->queryChStatus(dev, std::move(cb));
 }
 
-bool DeviceManager::startCad(DeviceId id, quint8 chip,
-                             const lora_ap_cad_req_t &req,
-                             std::function<void(bool, int)> cb)
+bool DeviceManager::startScan(DeviceId id, const ScanRequest &req,
+                              std::function<void(bool, int)> cb)
 {
     LoraDevice *dev = device(id);
-    return dev && m_deviceService->startCad(dev, chip, req, std::move(cb));
+    return dev && m_deviceService->startScan(dev, req, std::move(cb));
 }
 
 bool DeviceManager::startMonitor(DeviceId id, quint8 chip,

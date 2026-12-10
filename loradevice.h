@@ -71,7 +71,7 @@ private:
     ConnectionId m_connId = 0;
     DeviceId m_deviceId = 0;
     loraDeviceInfo m_info {};
-    int m_chipCount = 8;             // MCU 通道数
+    int m_chipCount = LORA_CHIP_COUNT;   // MCU 实际通道数
 
     QMap<quint8, ChipRuntime> m_chips;    // 芯片运行态
     QMap<quint16, PendingAck> m_pending;  // 在途请求表
