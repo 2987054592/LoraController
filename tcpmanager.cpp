@@ -1,14 +1,13 @@
 #include "tcpmanager.h"
 #include "tcptransport.h"
-#include "tcpservice.h"
 
-TcpManager::TcpManager(QObject *parent)
+TcpManager::TcpManager(TcpTransport *transport, QObject *parent)
     : QObject(parent)
+    , m_transport(transport)
 {
-    m_transport = new TcpTransport(this);
-    m_tcpService = new TcpService(m_transport, this);
+    Q_ASSERT(m_transport);
 
-    connect(m_tcpService, &TcpService::listenError,
+    connect(m_transport, &TcpTransport::listenError,
             this, &TcpManager::listenError);
 }
 
@@ -25,14 +24,4 @@ void TcpManager::stopServer()
 bool TcpManager::isRunning() const
 {
     return m_transport->isListening();
-}
-
-TcpTransport *TcpManager::transport() const
-{
-    return m_transport;
-}
-
-TcpService *TcpManager::tcpService() const
-{
-    return m_tcpService;
 }

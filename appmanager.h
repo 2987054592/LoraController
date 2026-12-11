@@ -4,6 +4,8 @@
 #include <QObject>
 #include <memory>
 
+class TcpTransport;
+class TcpService;
 class TcpManager;
 class DeviceManager;
 class AppService;
@@ -22,6 +24,8 @@ public:
 private:
     void loadStyleSheet();
 
+    TcpTransport *m_transport = nullptr;     // 拥有：传输层
+    TcpService *m_tcpService = nullptr;      // 拥有：协议层
     TcpManager *m_tcpManager = nullptr;
     DeviceManager *m_deviceManager = nullptr;
     AppService *m_appService = nullptr;
