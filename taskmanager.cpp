@@ -55,6 +55,27 @@ AbstractTask *TaskManager::taskById(qint64 taskId) const
     return it == m_tasks.end() ? nullptr : it->second.get();
 }
 
+void TaskManager::setChipTaskPolicies(const QList<ChipTaskPolicy> &policies)
+{
+    m_chipPolicies = policies;
+}
+
+void TaskManager::clearChipTaskPolicies()
+{
+    m_chipPolicies.clear();
+}
+
+bool TaskManager::isChipTaskAllowed(quint8 deviceId, quint8 chip, int taskType) const
+{
+    // 整体禁止任务策略里匹配到该设备该芯片，即按禁止列表过滤。
+    for (const ChipTaskPolicy &policy : m_chipPolicies) {
+        if (policy.deviceId == deviceId && policy.chip == chip) {
+            return chipAllowsTask(policy, static_cast<TaskType>(taskType));
+        }
+    }
+    return true;   // 没有配置 = 允许
+}
+
 qint64 TaskManager::addTask(std::unique_ptr<AbstractTask> task)
 {
     if (!task) {
@@ -85,6 +106,19 @@ void TaskManager::beginSessionIfNeeded()
     emit sessionChanged(m_session.id, true);
 }
 
+void TaskManager::beginSession(const TaskTemplate &tpl)
+{
+    m_session = TaskSession{};
+    m_session.id = ++m_nextSessionId;
+    m_session.templateId = tpl.id;
+    m_session.templateName = tpl.name;
+    m_session.templateType = tpl.type;
+    m_session.startedMs = nowMs();
+    m_session.active = true;
+
+    emit sessionChanged(m_session.id, true);
+}
+
 void TaskManager::endSessionIfIdle()
 {
     if (!m_session.active) {
@@ -102,62 +136,150 @@ void TaskManager::endSessionIfIdle()
     emit sessionChanged(m_session.id, false);
 }
 
-qint64 TaskManager::submitScan(DeviceId deviceId, const ScanRequest &req)
+qint64 TaskManager::submitScan(const ScanLaunch &launch)
 {
-    if (!m_port->isDeviceOnline(deviceId)) {
-        return 0;
+    if (launch.candidates.isEmpty()) {
+        return 0;   // 候选是目标的唯一来源
     }
+    // 设备在线判断交给 Dispatcher 逐候选做（firstFreeChip）。
 
-    const qint64 id = addTask(std::make_unique<ScanTask>(deviceId, req));
+    const qint64 id = addTask(std::make_unique<ScanTask>(launch));
     beginSessionIfNeeded();
     emit taskQueued(id, static_cast<int>(TaskType::Scan));
     m_dispatcher->enqueue(id);
     return id;
 }
 
-qint64 TaskManager::submitMonitor(DeviceId deviceId, const RxTaskRequest &req)
+qint64 TaskManager::submitMonitor(const RxLaunch &launch)
 {
-    if (!m_port->isDeviceOnline(deviceId)) {
+    if (launch.candidates.isEmpty()) {
         return 0;
     }
-    if (req.execTimes == 0) {
+    if (launch.req.execTimes == 0) {
         return 0;   // 控守必须 >0
     }
 
-    const qint64 id = addTask(std::make_unique<MonitorTask>(deviceId, req));
+    const qint64 id = addTask(std::make_unique<MonitorTask>(launch));
     beginSessionIfNeeded();
     emit taskQueued(id, static_cast<int>(TaskType::Monitor));
     m_dispatcher->enqueue(id);
     return id;
 }
 
-qint64 TaskManager::submitGuard(DeviceId deviceId, const RxTaskRequest &req)
+qint64 TaskManager::submitGuard(const RxLaunch &launch)
 {
-    if (!m_port->isDeviceOnline(deviceId)) {
+    if (launch.candidates.isEmpty()) {
         return 0;
     }
 
-    const qint64 id = addTask(std::make_unique<GuardTask>(deviceId, req));
+    const qint64 id = addTask(std::make_unique<GuardTask>(launch));
     beginSessionIfNeeded();
     emit taskQueued(id, static_cast<int>(TaskType::Guard));
     m_dispatcher->enqueue(id);
     return id;
 }
 
-qint64 TaskManager::submitTx(DeviceId deviceId, const TxRequest &req)
+qint64 TaskManager::submitTx(const TxLaunch &launch)
 {
-    if (!m_port->isDeviceOnline(deviceId)) {
+    if (launch.candidates.isEmpty()) {
         return 0;
     }
-    if (req.payload.size() > LORA_TX_PAYLOAD_MAX) {
+    if (launch.req.payload.size() > LORA_TX_PAYLOAD_MAX) {
         return 0;
     }
 
-    const qint64 id = addTask(std::make_unique<TxTask>(deviceId, req));
+    const qint64 id = addTask(std::make_unique<TxTask>(launch));
     beginSessionIfNeeded();
     emit taskQueued(id, static_cast<int>(TaskType::Tx));
     m_dispatcher->enqueue(id);
     return id;
+}
+
+bool TaskManager::startTemplate(const TaskTemplate &tpl,
+                                const QList<ScanLaunch> &launches)
+{
+    if (m_session.active) {
+        return false;   // A 方案：同一时间只运行一个模板会话
+    }
+    if (tpl.type != TemplateType::Scan) {
+        return false;   // Scan 模板只能配 ScanLaunch
+    }
+    for (const ScanLaunch &launch : launches) {
+        if (launch.candidates.isEmpty()) {
+            return false;   // 候选是目标的唯一来源
+        }
+    }
+
+    beginSession(tpl);   // 显式开场并按模板透传建任务，模板不持有数据
+
+    for (const ScanLaunch &launch : launches) {
+        const qint64 id = addTask(std::make_unique<ScanTask>(launch));
+        emit taskQueued(id, static_cast<int>(TaskType::Scan));
+        m_dispatcher->enqueue(id);
+    }
+
+    if (m_session.taskCount == 0) {
+        endSessionIfIdle();   // 没有任务建立起来，直接收场
+        return false;
+    }
+    return true;
+}
+
+bool TaskManager::startTemplate(const TaskTemplate &tpl,
+                                const QList<RxLaunch> &launches)
+{
+    if (m_session.active) {
+        return false;   // A 方案：同一时间只运行一个模板会话
+    }
+    if (tpl.type != TemplateType::Primary && tpl.type != TemplateType::DMRx) {
+        return false;   // RxLaunch 只配重点监测/控守模板
+    }
+    for (const RxLaunch &launch : launches) {
+        if (launch.candidates.isEmpty()) {
+            return false;
+        }
+    }
+
+    beginSession(tpl);
+
+    // Primary → 控守（MonitorTask），DMRx → 坚守（GuardTask），类型由模板决定。
+    const bool asMonitor = (tpl.type == TemplateType::Primary);
+
+    for (const RxLaunch &launch : launches) {
+        if (asMonitor && launch.req.execTimes == 0) {
+            continue;   // 控守必须 >0
+        }
+        const qint64 id = asMonitor
+                ? addTask(std::make_unique<MonitorTask>(launch))
+                : addTask(std::make_unique<GuardTask>(launch));
+        emit taskQueued(id, asMonitor
+                                ? static_cast<int>(TaskType::Monitor)
+                                : static_cast<int>(TaskType::Guard));
+        m_dispatcher->enqueue(id);
+    }
+
+    if (m_session.taskCount == 0) {
+        endSessionIfIdle();
+        return false;
+    }
+    return true;
+}
+
+void TaskManager::stopSession()
+{
+    if (!m_session.active) {
+        return;
+    }
+    stopAll();
+
+    m_session.active = false;
+    m_session.endedMs = nowMs();
+    emit sessionChanged(m_session.id, false);
+}
+
+qint64 TaskManager::currentTemplateId() const
+{
+    return m_session.active ? m_session.templateId : -1;
 }
 
 bool TaskManager::cancelTask(qint64 taskId)

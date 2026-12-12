@@ -44,7 +44,7 @@ HEADERS += \
     deviceservice.h \
     guardcapturepage.h \
     itaskcommandport.h \
-    itaskregistry.h \
+    itaskcontext.h \
     keymonitorpage.h \
     loracommonstruct.h \
     loradevice.h \
@@ -58,6 +58,7 @@ HEADERS += \
     taskdispatcher.h \
     taskmanager.h \
     tasks.h \
+    tasktemplate.h \
     tasktypes.h \
     tcptransport.h \
     tcpservice.h \

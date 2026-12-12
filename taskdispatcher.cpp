@@ -4,14 +4,14 @@
 #include <QDateTime>
 #include <QTimer>
 
-TaskDispatcher::TaskDispatcher(ITaskCommandPort *port, ITaskRegistry *registry,
+TaskDispatcher::TaskDispatcher(ITaskCommandPort *port, ITaskContext *context,
                                QObject *parent)
     : QObject(parent)
     , m_port(port)
-    , m_registry(registry)
+    , m_context(context)
 {
     Q_ASSERT(m_port);
-    Q_ASSERT(m_registry);
+    Q_ASSERT(m_context);
 
     m_timer = new QTimer(this);
     m_timer->setInterval(200);
@@ -29,7 +29,7 @@ void TaskDispatcher::enqueue(qint64 taskId)
     if (taskId == 0) {
         return;
     }
-    AbstractTask *task = m_registry->taskById(taskId);
+    AbstractTask *task = m_context->taskById(taskId);
     if (!task) {
         return;
     }
@@ -60,9 +60,24 @@ QList<qint64> TaskDispatcher::cancelDevice(quint8 deviceId)
 {
     QList<qint64> ids;
     for (int i = m_queue.size() - 1; i >= 0; --i) {
-        AbstractTask *task = m_registry->taskById(m_queue.at(i));
-        if (!task || task->deviceId() == deviceId) {
+        AbstractTask *task = m_context->taskById(m_queue.at(i));
+        if (!task) {
+            ids.append(m_queue.takeAt(i));   // 任务已失效，一并清出队列
+            continue;
+        }
+        // 候选可跨设备：掉线设备的芯片本来就会被 firstFreeChip 跳过，
+        // 所以掉线时只把它从候选里剔除，任务继续留在队列等待；
+        // 候选被剔光、任务已无目标可选时，才真正取消。
+        QList<ChipRef> pruned;
+        for (const ChipRef &ref : task->candidates()) {
+            if (ref.deviceId != deviceId) {
+                pruned.append(ref);
+            }
+        }
+        if (pruned.isEmpty()) {
             ids.append(m_queue.takeAt(i));
+        } else {
+            task->setCandidates(pruned);
         }
     }
     if (!ids.isEmpty()) {
@@ -92,11 +107,46 @@ bool TaskDispatcher::isChipBusy(quint8 deviceId, quint8 chip) const
 void TaskDispatcher::pruneInvalid()
 {
     for (int i = m_queue.size() - 1; i >= 0; --i) {
-        AbstractTask *task = m_registry->taskById(m_queue.at(i));
+        AbstractTask *task = m_context->taskById(m_queue.at(i));
         if (!task || task->state() != TaskState::Queued) {
             m_queue.removeAt(i);
         }
     }
+}
+
+bool TaskDispatcher::firstFreeChip(const AbstractTask *task, ChipRef *out) const
+{
+    if (!task) {
+        return false;
+    }
+
+    const QList<ChipRef> &refs = task->candidates();
+    const int count = refs.size();
+    if (count <= 0) {
+        return false;
+    }
+
+    const int start = static_cast<int>(m_chipCursor) % count;
+    for (int i = 0; i < count; ++i) {
+        const ChipRef &ref = refs.at((start + i) % count);
+        // 排队期 m_target 未定：设备在线必须按候选逐个判断，不能用 task->deviceId()。
+        if (!m_port->isDeviceOnline(ref.deviceId)) {
+            continue;
+        }
+        // 整体禁止任务策略：该芯片被禁止跑本类任务就跳过。
+        if (!m_context->isChipTaskAllowed(ref.deviceId, ref.chip,
+                                           static_cast<int>(task->type()))) {
+            continue;
+        }
+        if (isChipBusy(ref.deviceId, ref.chip)) {
+            continue;
+        }
+        if (out) {
+            *out = ref;
+        }
+        return true;
+    }
+    return false;
 }
 
 int TaskDispatcher::pickBestIndex(qint64 now) const
@@ -107,18 +157,16 @@ int TaskDispatcher::pickBestIndex(qint64 now) const
     qint64 bestId = 0;
 
     for (int i = 0; i < m_queue.size(); ++i) {
-        AbstractTask *task = m_registry->taskById(m_queue.at(i));
+        AbstractTask *task = m_context->taskById(m_queue.at(i));
         if (!task) {
             continue;
         }
         if (task->notBeforeMs() > now) {
             continue;
         }
-        if (!m_port->isDeviceOnline(task->deviceId())) {
-            continue;
-        }
-        if (isChipBusy(task->deviceId(), task->chip())) {
-            continue;
+        // 设备在线已在 firstFreeChip 内按候选逐个判断，这里不重复检查。
+        if (!firstFreeChip(task, nullptr)) {
+            continue;   // 候选全忙/全禁/全离线：留在队列等后续机会
         }
 
         const int priority = task->effectivePriority(now);
@@ -154,25 +202,36 @@ void TaskDispatcher::dispatch()
         }
 
         const qint64 taskId = m_queue.takeAt(index);
-        AbstractTask *task = m_registry->taskById(taskId);
+        AbstractTask *task = m_context->taskById(taskId);
         if (!task) {
             continue;
         }
 
-        m_busyChips.insert(taskChipKey(task->deviceId(), task->chip()));
+        ChipRef chosen;
+        if (!firstFreeChip(task, &chosen)) {
+            // 候选全忙/全禁/全离线：原优先级回队，等资源空出来再试。
+            m_queue.insert(qMin(index, m_queue.size()), taskId);
+            break;
+        }
+
+        task->assignChip(chosen);   // 回填设备+芯片，send/stop/m_running 都用它
+        ++m_chipCursor;             // 轮询起点前进，避免总压在第一颗候选
+
+        const quint64 busyKey = chipKey(chosen);
+        m_busyChips.insert(busyKey);
 
         const bool sent = task->send(m_port,
-            [this, taskId](bool ok, int errorCode) {
+            [this, taskId, busyKey](bool ok, int errorCode) {
                 if (ok) {
                     return;   // 成功：等设备结束/异常信号
                 }
 
-                AbstractTask *cbTask = m_registry->taskById(taskId);
+                AbstractTask *cbTask = m_context->taskById(taskId);
                 if (!cbTask || cbTask->state() != TaskState::Running) {
                     return;   // 任务已结束/取消，迟到回调直接丢弃
                 }
 
-                m_busyChips.remove(taskChipKey(cbTask->deviceId(), cbTask->chip()));
+                m_busyChips.remove(busyKey);
                 if (cbTask->retryCount() < cbTask->maxRetry()) {
                     scheduleRetry(taskId);
                 } else {
@@ -183,7 +242,7 @@ void TaskDispatcher::dispatch()
             });
 
         if (!sent) {
-            m_busyChips.remove(taskChipKey(task->deviceId(), task->chip()));
+            m_busyChips.remove(busyKey);
             handleSendFailure(taskId, TaskErrSendFailed);
         } else {
             task->setState(TaskState::Running);
@@ -198,7 +257,7 @@ void TaskDispatcher::dispatch()
 
 void TaskDispatcher::handleSendFailure(qint64 taskId, int errorCode)
 {
-    AbstractTask *task = m_registry->taskById(taskId);
+    AbstractTask *task = m_context->taskById(taskId);
     if (!task) {
         return;
     }
@@ -213,7 +272,7 @@ void TaskDispatcher::handleSendFailure(qint64 taskId, int errorCode)
 
 void TaskDispatcher::scheduleRetry(qint64 taskId)
 {
-    AbstractTask *task = m_registry->taskById(taskId);
+    AbstractTask *task = m_context->taskById(taskId);
     if (!task) {
         return;
     }

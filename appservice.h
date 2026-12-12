@@ -7,6 +7,8 @@
 #include <functional>
 
 #include "loracommonstruct.h"
+#include "tasktemplate.h"
+#include "tasktypes.h"
 
 class DeviceManager;
 class TcpManager;
@@ -38,10 +40,22 @@ public:
                                             const DeviceSummary &info)> cb);
 
     // 任务用例：创建任务并返回 taskId；0 表示失败。
-    qint64 submitScan(DeviceId id, const ScanRequest &req);
-    qint64 submitMonitor(DeviceId id, const RxTaskRequest &req);
-    qint64 submitGuard(DeviceId id, const RxTaskRequest &req);
-    qint64 submitTx(DeviceId id, const TxRequest &req);
+    // Launch = 请求 + 目标候选集（一一对应），候选必须非空。
+    qint64 submitScan(const ScanLaunch &launch);
+    qint64 submitMonitor(const RxLaunch &launch);
+    qint64 submitGuard(const RxLaunch &launch);
+    qint64 submitTx(const TxLaunch &launch);
+    // 开局只传一种任务列表，类型由模板决定；升级任务由运行时按命中频点派生。
+    bool startTemplate(const TaskTemplate &tpl, const QList<ScanLaunch> &launches);
+    bool startTemplate(const TaskTemplate &tpl, const QList<RxLaunch> &launches);
+
+    // 芯片禁止任务策略：整体设置一批，UI 传入
+    // {设备id, 芯片id, 该芯片禁止做的任务类型列表}。
+    void setChipTaskPolicies(const QList<ChipTaskPolicy> &policies);
+    void clearChipTaskPolicies();
+    QList<ChipTaskPolicy> chipTaskPolicies() const;
+    void stopSession();
+    qint64 currentTemplateId() const;
     bool cancelTask(qint64 taskId);
     bool stopTask(qint64 taskId);
     void stopAllTasks();

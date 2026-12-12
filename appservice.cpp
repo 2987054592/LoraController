@@ -152,24 +152,67 @@ bool AppService::queryDeviceInfo(DeviceId id,
         });
 }
 
-qint64 AppService::submitScan(DeviceId id, const ScanRequest &req)
+qint64 AppService::submitScan(const ScanLaunch &launch)
 {
-    return m_tasks ? m_tasks->submitScan(id, req) : 0;
+    return m_tasks ? m_tasks->submitScan(launch) : 0;
 }
 
-qint64 AppService::submitMonitor(DeviceId id, const RxTaskRequest &req)
+qint64 AppService::submitMonitor(const RxLaunch &launch)
 {
-    return m_tasks ? m_tasks->submitMonitor(id, req) : 0;
+    return m_tasks ? m_tasks->submitMonitor(launch) : 0;
 }
 
-qint64 AppService::submitGuard(DeviceId id, const RxTaskRequest &req)
+qint64 AppService::submitGuard(const RxLaunch &launch)
 {
-    return m_tasks ? m_tasks->submitGuard(id, req) : 0;
+    return m_tasks ? m_tasks->submitGuard(launch) : 0;
 }
 
-qint64 AppService::submitTx(DeviceId id, const TxRequest &req)
+qint64 AppService::submitTx(const TxLaunch &launch)
 {
-    return m_tasks ? m_tasks->submitTx(id, req) : 0;
+    return m_tasks ? m_tasks->submitTx(launch) : 0;
+}
+
+bool AppService::startTemplate(const TaskTemplate &tpl,
+                               const QList<ScanLaunch> &launches)
+{
+    return m_tasks && m_tasks->startTemplate(tpl, launches);
+}
+
+bool AppService::startTemplate(const TaskTemplate &tpl,
+                               const QList<RxLaunch> &launches)
+{
+    return m_tasks && m_tasks->startTemplate(tpl, launches);
+}
+
+void AppService::setChipTaskPolicies(const QList<ChipTaskPolicy> &policies)
+{
+    if (m_tasks) {
+        m_tasks->setChipTaskPolicies(policies);
+    }
+}
+
+void AppService::clearChipTaskPolicies()
+{
+    if (m_tasks) {
+        m_tasks->clearChipTaskPolicies();
+    }
+}
+
+QList<ChipTaskPolicy> AppService::chipTaskPolicies() const
+{
+    return m_tasks ? m_tasks->chipTaskPolicies() : QList<ChipTaskPolicy>();
+}
+
+void AppService::stopSession()
+{
+    if (m_tasks) {
+        m_tasks->stopSession();
+    }
+}
+
+qint64 AppService::currentTemplateId() const
+{
+    return m_tasks ? m_tasks->currentTemplateId() : -1;
 }
 
 bool AppService::cancelTask(qint64 taskId)
@@ -193,7 +236,9 @@ bool AppService::startScan(DeviceId id, const ScanRequest &req,
                            std::function<void(bool, int)> cb)
 {
     Q_UNUSED(cb);
-    return m_tasks && m_tasks->submitScan(id, req) != 0;
+    // 兼容旧入口：只有单设备 id + req.chip，打包成单元素 Launch。
+    const ScanLaunch launch{req, QList<ChipRef>{ChipRef{id, req.chip}}};
+    return m_tasks && m_tasks->submitScan(launch) != 0;
 }
 
 bool AppService::stopTask(DeviceId id, quint8 chip)

@@ -2,17 +2,26 @@
 #define ABSTRACTTASK_H
 
 #include <QString>
+#include <QList>
 #include <functional>
+#include <algorithm>
 #include "tasktypes.h"
+#include "loracommonstruct.h"
 
 class ITaskCommandPort;
 
 // 任务基类：只管自身参数、状态与下发动作，不负责排队。
+// 候选集是 ChipRef（设备+芯片），一个任务可跨多台设备挑芯片；
+// 最终下发目标由调度器 assignChip 回填到 m_target。
 class AbstractTask
 {
 public:
-    AbstractTask(TaskType type, quint8 deviceId, quint8 chip)
-        : m_type(type), m_deviceId(deviceId), m_chip(chip) {}
+    AbstractTask(TaskType type, const QList<ChipRef> &candidates)
+        : m_type(type)
+        , m_candidates(candidates)
+        , m_target(candidates.isEmpty() ? ChipRef{} : candidates.first())
+    {
+    }
 
     virtual ~AbstractTask() = default;
 
@@ -20,8 +29,24 @@ public:
     void setId(qint64 id) { m_id = id; }
 
     TaskType type() const { return m_type; }
-    quint8 deviceId() const { return m_deviceId; }
-    quint8 chip() const { return m_chip; }
+
+    // 调度器选定的最终下发目标（设备+芯片）；dispatch 时用 assignChip 回填。
+    // 排队期间 m_target 取候选首项仅为占位，不代表已派发。
+    DeviceId deviceId() const { return m_target.deviceId; }
+    quint8 chip() const { return m_target.chip; }
+    ChipRef target() const { return m_target; }
+    void assignChip(const ChipRef &ref) { m_target = ref; }
+
+    const QList<ChipRef> &candidates() const { return m_candidates; }
+    void setCandidates(const QList<ChipRef> &refs) {
+        m_candidates = refs;
+        if (refs.isEmpty()) {
+            m_target = ChipRef{};
+        } else if (std::none_of(refs.cbegin(), refs.cend(),
+                                [this](const ChipRef &r) { return r == m_target; })) {
+            m_target = refs.first();
+        }
+    }
 
     TaskState state() const { return m_state; }
     void setState(TaskState state) { m_state = state; }
@@ -66,8 +91,9 @@ public:
 protected:
     qint64 m_id = 0;
     TaskType m_type = TaskType::Unknown;
-    quint8 m_deviceId = 0;
-    quint8 m_chip = 1;
+    QList<ChipRef> m_candidates; // 候选集：只能从这里面挑芯片
+    ChipRef m_target;            // assignChip 回填的最终下发目标
+
     TaskState m_state = TaskState::Queued;
     int m_basePriority = kTaskBasePriority;
 

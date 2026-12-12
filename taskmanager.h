@@ -7,14 +7,20 @@
 #include <memory>
 #include <unordered_map>
 
+#include <QList>
+
 #include "abstracttask.h"
-#include "itaskregistry.h"
+#include "itaskcontext.h"
 #include "taskdispatcher.h"
 #include "loracommonstruct.h"
+#include "tasktemplate.h"
 
 // 会话：当前只支持一个模板会话（A 方案）。
 struct TaskSession {
     qint64 id = 0;
+    qint64 templateId = -1;
+    QString templateName;
+    TemplateType templateType = TemplateType::Unknown;
     qint64 startedMs = 0;
     qint64 endedMs = 0;
     bool active = false;
@@ -23,16 +29,24 @@ struct TaskSession {
 
 // 任务管理器：任务唯一所有者，负责创建、调度、运行表、超时与收尾。
 // 回调只传 taskId；任务移除后查不到，迟到回调自动失效。
-class TaskManager : public QObject, public ITaskRegistry
+class TaskManager : public QObject, public ITaskContext
 {
     Q_OBJECT
 public:
     explicit TaskManager(ITaskCommandPort *port, QObject *parent = nullptr);
 
-    qint64 submitScan(DeviceId deviceId, const ScanRequest &req);
-    qint64 submitMonitor(DeviceId deviceId, const RxTaskRequest &req);
-    qint64 submitGuard(DeviceId deviceId, const RxTaskRequest &req);
-    qint64 submitTx(DeviceId deviceId, const TxRequest &req);
+    // Launch = 请求 + 目标候选集，一一对应；候选必须非空。
+    qint64 submitScan(const ScanLaunch &launch);
+    qint64 submitMonitor(const RxLaunch &launch);
+    qint64 submitGuard(const RxLaunch &launch);
+    qint64 submitTx(const TxLaunch &launch);
+
+    // 开局只按模板类型收一种任务列表：Scan 模板配 ScanLaunch；
+    // Primary → MonitorTask，DMRx → GuardTask（同为 RxLaunch，按 tpl.type 分发）。
+    // 升级任务（扫描→检测等）不从这里传，由运行时按命中频点派生。
+    bool startTemplate(const TaskTemplate &tpl, const QList<ScanLaunch> &launches);
+    bool startTemplate(const TaskTemplate &tpl, const QList<RxLaunch> &launches);
+    void stopSession();
 
     bool stopTask(qint64 taskId);
     bool cancelTask(qint64 taskId);
@@ -42,10 +56,17 @@ public:
     int runningCount() const;
     bool sessionActive() const { return m_session.active; }
     qint64 sessionId() const { return m_session.id; }
+    qint64 currentTemplateId() const;
     qint64 runningTaskId(DeviceId deviceId, quint8 chip) const;
 
-    // ITaskRegistry
+    // 整体设置芯片禁止任务策略：UI 一次传入一批 ChipTaskPolicy。
+    void setChipTaskPolicies(const QList<ChipTaskPolicy> &policies);
+    void clearChipTaskPolicies();
+    const QList<ChipTaskPolicy> &chipTaskPolicies() const { return m_chipPolicies; }
+
+    // ITaskContext：任务查询 + 调度策略查询
     AbstractTask *taskById(qint64 taskId) const override;
+    bool isChipTaskAllowed(quint8 deviceId, quint8 chip, int taskType) const override;
 
     // 由 AppService 从 DeviceManager 信号转发进来
     void onChipTaskFinished(DeviceId deviceId, quint8 chip, const lora_ap_stat_t &stat);
@@ -62,6 +83,7 @@ signals:
 private:
     qint64 addTask(std::unique_ptr<AbstractTask> task);
     void beginSessionIfNeeded();
+    void beginSession(const TaskTemplate &tpl);
     void endSessionIfIdle();
     void finishTask(qint64 taskId, TaskState state, int errorCode, quint32 hits);
     qint64 takeRunning(DeviceId deviceId, quint8 chip);
@@ -73,6 +95,7 @@ private:
     TaskSession m_session;
     std::unordered_map<qint64, std::unique_ptr<AbstractTask>> m_tasks;
     QHash<quint64, qint64> m_running;   // chipKey -> taskId
+    QList<ChipTaskPolicy> m_chipPolicies;   // 芯片禁止任务策略（整体）
     QTimer *m_timeoutTimer = nullptr;
     qint64 m_nextTaskId = 1;
     qint64 m_nextSessionId = 0;

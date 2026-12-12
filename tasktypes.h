@@ -2,6 +2,7 @@
 #define TASKTYPES_H
 
 #include <QString>
+#include <QList>
 #include <QtGlobal>
 
 // 对外任务：scan、控守、坚守三类；Tx 为扩展能力。
@@ -12,6 +13,18 @@ enum class TaskType {
     Tx,
     Unknown
 };
+
+// 芯片禁止任务策略：整芯片维度，UI 一次传入一批。
+// forbiddenTaskTypes 存 TaskType 的 int 值；deviceId 即 DeviceId（quint8）。
+struct ChipTaskPolicy {
+    quint8     deviceId = 0;
+    quint8     chip = 0;
+    QList<int> forbiddenTaskTypes;   // 该芯片禁止执行的任务类型列表
+};
+
+inline bool chipAllowsTask(const ChipTaskPolicy &policy, TaskType type) {
+    return !policy.forbiddenTaskTypes.contains(static_cast<int>(type));
+}
 
 enum class TaskState {
     Queued = 0,

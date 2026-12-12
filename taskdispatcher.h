@@ -5,7 +5,7 @@
 #include <QList>
 #include <QSet>
 #include "itaskcommandport.h"
-#include "itaskregistry.h"
+#include "itaskcontext.h"
 
 class QTimer;
 
@@ -14,7 +14,7 @@ class TaskDispatcher : public QObject
 {
     Q_OBJECT
 public:
-    TaskDispatcher(ITaskCommandPort *port, ITaskRegistry *registry,
+    TaskDispatcher(ITaskCommandPort *port, ITaskContext *context,
                    QObject *parent = nullptr);
 
     void enqueue(qint64 taskId);
@@ -36,6 +36,9 @@ signals:
     void queueChanged();
 
 private:
+    // 从候选集里挑一颗：设备在线 + 芯片空闲 + 未被禁止。
+    // 找到写入 out 并返回 true；全忙/全禁/全离线返回 false。
+    bool firstFreeChip(const AbstractTask *task, ChipRef *out) const;
     int pickBestIndex(qint64 nowMs) const;
     void pruneInvalid();
     void scheduleRetry(qint64 taskId);
@@ -43,9 +46,10 @@ private:
     static qint64 nowMs();
 
     ITaskCommandPort *m_port = nullptr;
-    ITaskRegistry *m_registry = nullptr;
+    ITaskContext *m_context = nullptr;
     QList<qint64> m_queue;          // 只存 taskId
     QSet<quint64> m_busyChips;
+    quint8 m_chipCursor = 0;        // 挑选起点游标：轮询/随机起点避免偏载
     QTimer *m_timer = nullptr;
     bool m_dispatching = false;
 };

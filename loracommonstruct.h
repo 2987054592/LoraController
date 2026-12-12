@@ -14,6 +14,20 @@
 using ConnectionId = quint64;   // TCP 连接句柄
 using DeviceId     = quint8;    // MCU 上报的真实 ID，0 表示未绑定
 
+// 一颗芯片的完整身份：设备 + 该设备上的芯片号。
+// 任务的候选集用 ChipRef，使一台任务可跨多台设备挑芯片。
+struct ChipRef {
+    DeviceId deviceId = 0;
+    quint8   chip = 0;
+    bool operator==(const ChipRef &o) const {
+        return deviceId == o.deviceId && chip == o.chip;
+    }
+    bool operator!=(const ChipRef &o) const { return !(*this == o); }
+};
+inline quint64 chipKey(const ChipRef &ref) {
+    return (static_cast<quint64>(ref.deviceId) << 8) | ref.chip;
+}
+
 #pragma pack(push, 1)
 /* 设备信息上报 payload：与 MCU 端 lora_device_info_t 完全一致, 定长 57B
  * (fw_version 32B + mcu_id 1B + LoraEthHeader 24B) */
@@ -170,6 +184,23 @@ struct TxRequest {
     qint8   txDbm = -6;
     quint16 intervalMs = 200;
     QByteArray payload;
+};
+
+/* ==== 任务下发单元：请求 + 该请求的目标候选集 ====
+ * 一个 Launch = 一次"在哪些芯片上跑这个请求"。
+ * 开局（startTemplate）与升级（SignalTaskTracker 派生）都用它，
+ * 请求与目标一一对应，不再有共享/平行候选列表。 */
+struct ScanLaunch {
+    ScanRequest req;
+    QList<ChipRef> candidates;
+};
+struct RxLaunch {            // 控守/坚守共用；具体类型由模板 type 决定
+    RxTaskRequest req;
+    QList<ChipRef> candidates;
+};
+struct TxLaunch {
+    TxRequest req;
+    QList<ChipRef> candidates;
 };
 
 /* ==== 发送请求壳(上位机→MCU) ====

@@ -4,13 +4,17 @@
 #include <utility>
 #include "abstracttask.h"
 #include "itaskcommandport.h"
+#include "loracommonstruct.h"
+
+// 目标由 Launch 自带（req + candidates 一一对应）；TaskManager 保证候选非空。
+// 每个 ChipRef 自带 deviceId，任务对象不单独持有设备号。
 
 // scan 任务：参数是 ScanRequest，内部映射到 CAD_REQ。
 class ScanTask : public AbstractTask
 {
 public:
-    ScanTask(quint8 deviceId, const ScanRequest &req)
-        : AbstractTask(TaskType::Scan, deviceId, req.chip), m_req(req)
+    explicit ScanTask(const ScanLaunch &launch)
+        : AbstractTask(TaskType::Scan, launch.candidates), m_req(launch.req)
     {
         setTimeoutMs(600000);
     }
@@ -20,12 +24,13 @@ public:
     bool send(ITaskCommandPort *port,
               std::function<void(bool, int)> cb) override
     {
-        return port && port->sendScan(m_deviceId, m_req, std::move(cb));
+        m_req.chip = m_target.chip;   // 下发通道与调度目标保持一致
+        return port && port->sendScan(m_target.deviceId, m_req, std::move(cb));
     }
 
     bool stop(ITaskCommandPort *port) const override
     {
-        return port && port->stop(m_deviceId, m_chip);
+        return port && port->stop(m_target.deviceId, m_target.chip);
     }
 
     const ScanRequest &request() const { return m_req; }
@@ -38,8 +43,8 @@ private:
 class MonitorTask : public AbstractTask
 {
 public:
-    MonitorTask(quint8 deviceId, const RxTaskRequest &req)
-        : AbstractTask(TaskType::Monitor, deviceId, req.chip), m_req(req)
+    explicit MonitorTask(const RxLaunch &launch)
+        : AbstractTask(TaskType::Monitor, launch.candidates), m_req(launch.req)
     {
         setTimeoutMs(600000);
     }
@@ -49,12 +54,13 @@ public:
     bool send(ITaskCommandPort *port,
               std::function<void(bool, int)> cb) override
     {
-        return port && port->sendMonitor(m_deviceId, m_req, std::move(cb));
+        m_req.chip = m_target.chip;
+        return port && port->sendMonitor(m_target.deviceId, m_req, std::move(cb));
     }
 
     bool stop(ITaskCommandPort *port) const override
     {
-        return port && port->stop(m_deviceId, m_chip);
+        return port && port->stop(m_target.deviceId, m_target.chip);
     }
 
 private:
@@ -65,8 +71,8 @@ private:
 class GuardTask : public AbstractTask
 {
 public:
-    GuardTask(quint8 deviceId, const RxTaskRequest &req)
-        : AbstractTask(TaskType::Guard, deviceId, req.chip), m_req(req)
+    explicit GuardTask(const RxLaunch &launch)
+        : AbstractTask(TaskType::Guard, launch.candidates), m_req(launch.req)
     {
         setTimeoutMs(0);
     }
@@ -76,12 +82,13 @@ public:
     bool send(ITaskCommandPort *port,
               std::function<void(bool, int)> cb) override
     {
-        return port && port->sendGuard(m_deviceId, m_req, std::move(cb));
+        m_req.chip = m_target.chip;
+        return port && port->sendGuard(m_target.deviceId, m_req, std::move(cb));
     }
 
     bool stop(ITaskCommandPort *port) const override
     {
-        return port && port->stop(m_deviceId, m_chip);
+        return port && port->stop(m_target.deviceId, m_target.chip);
     }
 
 private:
@@ -92,8 +99,8 @@ private:
 class TxTask : public AbstractTask
 {
 public:
-    TxTask(quint8 deviceId, const TxRequest &req)
-        : AbstractTask(TaskType::Tx, deviceId, req.chip), m_req(req)
+    explicit TxTask(const TxLaunch &launch)
+        : AbstractTask(TaskType::Tx, launch.candidates), m_req(launch.req)
     {
         setTimeoutMs(0);
     }
@@ -103,12 +110,13 @@ public:
     bool send(ITaskCommandPort *port,
               std::function<void(bool, int)> cb) override
     {
-        return port && port->sendTx(m_deviceId, m_req, std::move(cb));
+        m_req.chip = m_target.chip;
+        return port && port->sendTx(m_target.deviceId, m_req, std::move(cb));
     }
 
     bool stop(ITaskCommandPort *port) const override
     {
-        return port && port->stopTx(m_deviceId, m_chip);
+        return port && port->stopTx(m_target.deviceId, m_target.chip);
     }
 
 private:
