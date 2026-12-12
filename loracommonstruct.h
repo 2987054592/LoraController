@@ -140,6 +140,38 @@ struct ScanRequest {
     QVector<ScanBwGroup> groups; // 1..LORA_DYN_MAX_GROUP 组
 };
 
+/* 控守/坚守任务请求：单点 RX 参数。 */
+struct RxTaskRequest {
+    quint8  chip = 1;
+    quint32 freqHz = 433000000;
+    quint8  sf = 8;
+    quint8  bw = 0x04;
+    quint8  cr = 1;
+    quint8  ldro = 0;
+    quint8  header = 0;
+    quint8  iq = 0;
+    quint16 syncWord = 0x3444;
+    quint8  crc = 1;
+    quint8  pktLen = 0;
+    quint16 execTimes = 1;   // 控守必须 >0；坚守 0=无限
+};
+
+/* 发射任务请求。 */
+struct TxRequest {
+    quint8  chip = 1;
+    quint32 freqHz = 433000000;
+    quint8  sf = 8;
+    quint8  bw = 0x04;
+    quint8  cr = 1;
+    quint8  ldro = 0;
+    quint8  crc = 1;
+    quint8  header = 0;
+    quint8  iq = 0;
+    qint8   txDbm = -6;
+    quint16 intervalMs = 200;
+    QByteArray payload;
+};
+
 /* ==== 发送请求壳(上位机→MCU) ====
  * 对齐发送帧: AP_HEADER(8B) + payload(T) */
 template<typename T>

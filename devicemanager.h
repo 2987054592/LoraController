@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "loracommonstruct.h"
+#include "itaskcommandport.h"
 
 class LoraDevice;
 class TcpService;
@@ -14,7 +15,7 @@ class DeviceService;
 
 // 设备管理器：拥有 LoraDevice × N 与 DeviceService。
 // 负责连接→设备的创建/绑定/换绑、收包路由、对外设备用例门面。
-class DeviceManager : public QObject
+class DeviceManager : public QObject, public ITaskCommandPort
 {
     Q_OBJECT
 public:
@@ -41,7 +42,19 @@ public:
     bool startTx(DeviceId id, quint8 chip, const lora_ap_tx_req_t &req,
                  std::function<void(bool ok, int errorCode)> cb = nullptr);
     bool stopChip(DeviceId id, quint8 chip);
-    bool stopTx(DeviceId id, quint8 chip);
+    bool stopTx(DeviceId id, quint8 chip) override;
+
+    // ---- ITaskCommandPort（任务层下发契约）----
+    bool isDeviceOnline(DeviceId id) const override;
+    bool sendScan(DeviceId id, const ScanRequest &req,
+                  std::function<void(bool ok, int errorCode)> cb = nullptr) override;
+    bool sendMonitor(DeviceId id, const RxTaskRequest &req,
+                     std::function<void(bool ok, int errorCode)> cb = nullptr) override;
+    bool sendGuard(DeviceId id, const RxTaskRequest &req,
+                   std::function<void(bool ok, int errorCode)> cb = nullptr) override;
+    bool sendTx(DeviceId id, const TxRequest &req,
+                std::function<void(bool ok, int errorCode)> cb = nullptr) override;
+    bool stop(DeviceId id, quint8 chip) override;
 
 signals:
     void deviceAdded(DeviceId id);

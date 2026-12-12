@@ -1,15 +1,19 @@
 #include "appservice.h"
 #include "devicemanager.h"
 #include "loradevice.h"
+#include "taskmanager.h"
 #include "tcpmanager.h"
 
-AppService::AppService(DeviceManager *devices, TcpManager *tcp, QObject *parent)
+AppService::AppService(DeviceManager *devices, TcpManager *tcp,
+                       TaskManager *tasks, QObject *parent)
     : QObject(parent)
     , m_devices(devices)
     , m_tcp(tcp)
+    , m_tasks(tasks)
 {
     Q_ASSERT(m_devices);
     Q_ASSERT(m_tcp);
+    Q_ASSERT(m_tasks);
 
     connect(m_devices, &DeviceManager::deviceAdded,
             this, &AppService::deviceAdded);
@@ -54,7 +58,28 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp, QObject *parent)
     connect(m_devices, &DeviceManager::chipTaskAborted,
             this, [this](DeviceId id, quint8 chip, int, int errorCode) {
                 emit taskAborted(id, chip, errorCode);
+                m_tasks->onChipTaskAborted(id, chip, errorCode);
             });
+
+    // 设备结束/异常回灌任务层，由 TaskManager 收尾运行任务。
+    connect(m_devices, &DeviceManager::chipTaskFinished,
+            m_tasks, [this](DeviceId id, quint8 chip, const lora_ap_stat_t &stat) {
+                m_tasks->onChipTaskFinished(id, chip, stat);
+            });
+    connect(m_devices, &DeviceManager::deviceRemoved,
+            m_tasks, &TaskManager::onDeviceRemoved);
+
+    // 任务层事件直接转发给 UI。
+    connect(m_tasks, &TaskManager::taskQueued,
+            this, &AppService::taskQueued);
+    connect(m_tasks, &TaskManager::taskStarted,
+            this, &AppService::taskStarted);
+    connect(m_tasks, &TaskManager::taskDone,
+            this, &AppService::taskDone);
+    connect(m_tasks, &TaskManager::taskFailed,
+            this, &AppService::taskFailed);
+    connect(m_tasks, &TaskManager::sessionChanged,
+            this, &AppService::sessionChanged);
 
     connect(m_tcp, &TcpManager::listenError,
             this, &AppService::listenError);
@@ -127,19 +152,55 @@ bool AppService::queryDeviceInfo(DeviceId id,
         });
 }
 
+qint64 AppService::submitScan(DeviceId id, const ScanRequest &req)
+{
+    return m_tasks ? m_tasks->submitScan(id, req) : 0;
+}
+
+qint64 AppService::submitMonitor(DeviceId id, const RxTaskRequest &req)
+{
+    return m_tasks ? m_tasks->submitMonitor(id, req) : 0;
+}
+
+qint64 AppService::submitGuard(DeviceId id, const RxTaskRequest &req)
+{
+    return m_tasks ? m_tasks->submitGuard(id, req) : 0;
+}
+
+qint64 AppService::submitTx(DeviceId id, const TxRequest &req)
+{
+    return m_tasks ? m_tasks->submitTx(id, req) : 0;
+}
+
+bool AppService::cancelTask(qint64 taskId)
+{
+    return m_tasks && m_tasks->cancelTask(taskId);
+}
+
+bool AppService::stopTask(qint64 taskId)
+{
+    return m_tasks && m_tasks->stopTask(taskId);
+}
+
+void AppService::stopAllTasks()
+{
+    if (m_tasks) {
+        m_tasks->stopAll();
+    }
+}
+
 bool AppService::startScan(DeviceId id, const ScanRequest &req,
                            std::function<void(bool, int)> cb)
 {
-    if (!m_devices || !m_devices->device(id)) {
-        return false;
-    }
-    return m_devices->startScan(id, req, std::move(cb));
+    Q_UNUSED(cb);
+    return m_tasks && m_tasks->submitScan(id, req) != 0;
 }
 
 bool AppService::stopTask(DeviceId id, quint8 chip)
 {
-    if (!m_devices || !m_devices->device(id)) {
+    if (!m_tasks) {
         return false;
     }
-    return m_devices->stopChip(id, chip);
+    const qint64 taskId = m_tasks->runningTaskId(id, chip);
+    return taskId != 0 && m_tasks->stopTask(taskId);
 }

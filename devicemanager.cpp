@@ -3,6 +3,8 @@
 #include "deviceservice.h"
 #include "tcpservice.h"
 
+#include <cstring>
+
 DeviceManager::DeviceManager(TcpService *service, QObject *parent)
     : QObject(parent)
     , m_service(service)
@@ -205,4 +207,85 @@ bool DeviceManager::stopTx(DeviceId id, quint8 chip)
 {
     LoraDevice *dev = device(id);
     return dev && m_deviceService->stopTx(dev, chip);
+}
+
+/* ============================ ITaskCommandPort ============================ */
+
+namespace {
+
+lora_ap_mg_req_t toWire(const RxTaskRequest &r)
+{
+    lora_ap_mg_req_t w {};
+    w.chip = r.chip;
+    w.freq_hz = r.freqHz;
+    w.sf = r.sf;
+    w.bw = r.bw;
+    w.cr = r.cr;
+    w.ldro = r.ldro;
+    w.header = r.header;
+    w.iq = r.iq;
+    w.sync_word = r.syncWord;
+    w.crc = r.crc;
+    w.pkt_len = r.pktLen;
+    w.exec_times = r.execTimes;
+    return w;
+}
+
+lora_ap_tx_req_t toWire(const TxRequest &r)
+{
+    lora_ap_tx_req_t w {};
+    w.chip = r.chip;
+    w.freq_hz = r.freqHz;
+    w.sf = r.sf;
+    w.bw = r.bw;
+    w.cr = r.cr;
+    w.ldro = r.ldro;
+    w.crc = r.crc;
+    w.header = r.header;
+    w.iq = r.iq;
+    w.tx_dbm = r.txDbm;
+    w.interval_ms = r.intervalMs;
+    w.payload_len = static_cast<quint8>(
+                qMin(r.payload.size(), static_cast<int>(LORA_TX_PAYLOAD_MAX)));
+    if (w.payload_len > 0) {
+        memcpy(w.payload, r.payload.constData(), w.payload_len);
+    }
+    return w;
+}
+
+} // namespace
+
+bool DeviceManager::isDeviceOnline(DeviceId id) const
+{
+    LoraDevice *dev = device(id);
+    return dev && dev->isBound();
+}
+
+bool DeviceManager::sendScan(DeviceId id, const ScanRequest &req,
+                             std::function<void(bool, int)> cb)
+{
+    return startScan(id, req, std::move(cb));
+}
+
+bool DeviceManager::sendMonitor(DeviceId id, const RxTaskRequest &req,
+                                std::function<void(bool, int)> cb)
+{
+    return startMonitor(id, req.chip, toWire(req), std::move(cb));
+}
+
+bool DeviceManager::sendGuard(DeviceId id, const RxTaskRequest &req,
+                              std::function<void(bool, int)> cb)
+{
+    return startGuard(id, req.chip, toWire(req), std::move(cb));
+}
+
+bool DeviceManager::sendTx(DeviceId id, const TxRequest &req,
+                           std::function<void(bool, int)> cb)
+{
+    return startTx(id, req.chip, toWire(req), std::move(cb));
+}
+
+bool DeviceManager::stop(DeviceId id, quint8 chip)
+{
+    return stopChip(id, chip);
 }

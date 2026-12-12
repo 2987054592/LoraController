@@ -27,12 +27,15 @@ SOURCES += \
     pagehelper.cpp \
     scandetectpage.cpp \
     scanpage.cpp \
+    taskdispatcher.cpp \
+    taskmanager.cpp \
     tcptransport.cpp \
     tcpservice.cpp \
     3rdparty/qcustomplot/qcustomplot.cpp \
     tcpmanager.cpp
 
 HEADERS += \
+    abstracttask.h \
     appmanager.h \
     appservice.h \
     commonoperation.h \
@@ -40,6 +43,8 @@ HEADERS += \
     devicemanager.h \
     deviceservice.h \
     guardcapturepage.h \
+    itaskcommandport.h \
+    itaskregistry.h \
     keymonitorpage.h \
     loracommonstruct.h \
     loradevice.h \
@@ -50,6 +55,10 @@ HEADERS += \
     pagehelper.h \
     scandetectpage.h \
     scanpage.h \
+    taskdispatcher.h \
+    taskmanager.h \
+    tasks.h \
+    tasktypes.h \
     tcptransport.h \
     tcpservice.h \
     3rdparty/qcustomplot/qcustomplot.h \

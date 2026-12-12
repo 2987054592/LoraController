@@ -8,6 +8,7 @@ class TcpTransport;
 class TcpService;
 class TcpManager;
 class DeviceManager;
+class TaskManager;
 class AppService;
 class MainWindow;
 
@@ -28,6 +29,7 @@ private:
     TcpService *m_tcpService = nullptr;      // 拥有：协议层
     TcpManager *m_tcpManager = nullptr;
     DeviceManager *m_deviceManager = nullptr;
+    TaskManager *m_taskManager = nullptr;
     AppService *m_appService = nullptr;
     std::unique_ptr<MainWindow> m_window;
 };

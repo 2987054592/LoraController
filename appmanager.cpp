@@ -2,6 +2,7 @@
 
 #include "appservice.h"
 #include "devicemanager.h"
+#include "taskmanager.h"
 #include "tcptransport.h"
 #include "tcpservice.h"
 #include "tcpmanager.h"
@@ -17,7 +18,9 @@ AppManager::AppManager(QObject *parent)
     m_tcpService    = new TcpService(m_transport, this);
     m_tcpManager    = new TcpManager(m_transport, this);
     m_deviceManager = new DeviceManager(m_tcpService, this);
-    m_appService    = new AppService(m_deviceManager, m_tcpManager, this);
+    m_taskManager   = new TaskManager(m_deviceManager, this);
+    m_appService    = new AppService(m_deviceManager, m_tcpManager,
+                                     m_taskManager, this);
 }
 
 AppManager::~AppManager() = default;
