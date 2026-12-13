@@ -44,6 +44,8 @@ public:
     // Launch = 请求 + 目标候选集（一一对应），候选必须非空。
     qint64 submitScan(const ScanLaunch &launch);
     qint64 submitMonitor(const RxLaunch &launch);
+    // 运行时升级：扫描命中 → 重点扫描（MonitorScanTask）；候选集由调用方继承原任务。
+    qint64 submitMonitorScan(const RxLaunch &launch);
     qint64 submitGuard(const RxLaunch &launch);
     qint64 submitTx(const TxLaunch &launch);
     // 开局只传一种任务列表，类型由模板决定；升级任务由运行时按命中频点派生。

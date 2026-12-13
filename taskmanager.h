@@ -39,6 +39,9 @@ public:
     // Launch = 请求 + 目标候选集，一一对应；候选必须非空。
     qint64 submitScan(const ScanLaunch &launch);
     qint64 submitMonitor(const RxLaunch &launch);
+    // 升级链入口：运行时按命中频点派生重点扫描（MonitorScanTask，4 CR 游标遍历）。
+    // 与 startTemplate(Primary) 的区别：开局 / 运行时升级；参数组织由 SignalTaskTracker 负责。
+    qint64 submitMonitorScan(const RxLaunch &launch);
     qint64 submitGuard(const RxLaunch &launch);
     qint64 submitTx(const TxLaunch &launch);
 

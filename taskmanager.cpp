@@ -172,6 +172,19 @@ qint64 TaskManager::submitMonitor(const RxLaunch &launch)
     return id;
 }
 
+qint64 TaskManager::submitMonitorScan(const RxLaunch &launch)
+{
+    if (launch.candidates.isEmpty()) {
+        return 0;
+    }
+
+    const qint64 id = addTask(std::make_unique<MonitorScanTask>(launch));
+    beginSessionIfNeeded();
+    emit taskQueued(id, static_cast<int>(TaskType::MonitorScan));
+    m_dispatcher->enqueue(id);
+    return id;
+}
+
 qint64 TaskManager::submitGuard(const RxLaunch &launch)
 {
     if (launch.candidates.isEmpty()) {

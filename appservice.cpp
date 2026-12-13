@@ -163,6 +163,11 @@ qint64 AppService::submitMonitor(const RxLaunch &launch)
     return m_tasks ? m_tasks->submitMonitor(launch) : 0;
 }
 
+qint64 AppService::submitMonitorScan(const RxLaunch &launch)
+{
+    return m_tasks ? m_tasks->submitMonitorScan(launch) : 0;
+}
+
 qint64 AppService::submitGuard(const RxLaunch &launch)
 {
     return m_tasks ? m_tasks->submitGuard(launch) : 0;
