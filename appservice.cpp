@@ -1,5 +1,6 @@
 #include "appservice.h"
 #include "devicemanager.h"
+#include "itaskparamsource.h"
 #include "loradevice.h"
 #include "taskmanager.h"
 #include "tcpmanager.h"
@@ -182,6 +183,30 @@ bool AppService::startTemplate(const TaskTemplate &tpl,
                                const QList<RxLaunch> &launches)
 {
     return m_tasks && m_tasks->startTemplate(tpl, launches);
+}
+
+bool AppService::startTemplate(ITaskParamSource *src)
+{
+    if (!m_tasks || !src) {
+        return false;
+    }
+
+    const TaskTemplate tpl = src->template();
+    if (tpl.id < 0) {
+        return false;   // 来源里没有有效模板
+    }
+
+    // 按模板类型装载对应任务列表，转交 TaskManager 既有重载（类型不匹配由其校验）。
+    switch (tpl.type) {
+    case TemplateType::Scan:
+        return m_tasks->startTemplate(tpl, src->scanLaunches());
+    case TemplateType::Primary:
+        return m_tasks->startTemplate(tpl, src->monitorScanLaunches());
+    case TemplateType::DMRx:
+        return m_tasks->startTemplate(tpl, src->guardLaunches());
+    default:
+        return false;
+    }
 }
 
 void AppService::setChipTaskPolicies(const QList<ChipTaskPolicy> &policies)

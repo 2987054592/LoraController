@@ -5,11 +5,12 @@
 #include <QList>
 #include <QtGlobal>
 
-// 对外任务：scan、控守、坚守三类；Tx 为扩展能力。
+// 对外任务：scan、重点扫描、控守、坚守四类；Tx 为扩展能力。
 enum class TaskType {
     Scan = 0,
-    Monitor,    // 控守
-    Guard,      // 坚守
+    MonitorScan, // 重点扫描：freq/sf/bw 固定，任务内 4 CR 游标遍历确认 RX 参数
+    Monitor,     // 控守（重点监测确认后的持续监听）
+    Guard,       // 坚守
     Tx,
     Unknown
 };
@@ -45,18 +46,26 @@ enum TaskError {
 
 inline QString taskTypeName(TaskType type) {
     switch (type) {
-    case TaskType::Scan:    return QStringLiteral("scan");
-    case TaskType::Monitor: return QStringLiteral("控守");
-    case TaskType::Guard:   return QStringLiteral("坚守");
-    case TaskType::Tx:      return QStringLiteral("发射");
-    default:                return QStringLiteral("未知");
+    case TaskType::Scan:        return QStringLiteral("scan");
+    case TaskType::MonitorScan: return QStringLiteral("重点扫描");
+    case TaskType::Monitor:     return QStringLiteral("控守");
+    case TaskType::Guard:       return QStringLiteral("坚守");
+    case TaskType::Tx:          return QStringLiteral("发射");
+    default:                    return QStringLiteral("未知");
     }
 }
 
-// 三类任务基础优先级相同；不按任务类型加权。
+// 任务基础优先级；不按任务类型加权。
 inline constexpr int    kTaskBasePriority = 100;
 inline constexpr qint64 kTaskAgingStepMs = 5000;  // 每等 5s 提升 1
 inline constexpr int    kTaskMaxAging     = 50;    // 老化上限
+
+// 各任务类型初始优先级：相对差对齐 New（APQLoraGlobalData.h:46-49 的 2/2/2/3，
+// 唯有控守高一级）。此处 Guard 高 10 点 = 老化上限内前 50 秒（5s/点）恒优先，
+// 之后被老化追平——防饿死语义与 New 一致。
+inline int taskTypePriority(TaskType type) {
+    return (type == TaskType::Guard) ? kTaskBasePriority + 10 : kTaskBasePriority;
+}
 
 inline quint64 taskChipKey(quint8 deviceId, quint8 chip) {
     return (static_cast<quint64>(deviceId) << 8) | chip;

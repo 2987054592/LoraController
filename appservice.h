@@ -13,6 +13,7 @@
 class DeviceManager;
 class TcpManager;
 class TaskManager;
+class ITaskParamSource;
 
 // UI 展示用的设备摘要：只读，不作为命令句柄。
 struct DeviceSummary {
@@ -48,6 +49,9 @@ public:
     // 开局只传一种任务列表，类型由模板决定；升级任务由运行时按命中频点派生。
     bool startTemplate(const TaskTemplate &tpl, const QList<ScanLaunch> &launches);
     bool startTemplate(const TaskTemplate &tpl, const QList<RxLaunch> &launches);
+    // 参数源统一入口：UI/DB 双实现（ITaskParamSource），按模板类型装载对应任务列表。
+    // TaskManager 与页面都不感知来源切换。
+    bool startTemplate(ITaskParamSource *src);
 
     // 芯片禁止任务策略：整体设置一批，UI 传入
     // {设备id, 芯片id, 该芯片禁止做的任务类型列表}。

@@ -84,6 +84,7 @@ qint64 TaskManager::addTask(std::unique_ptr<AbstractTask> task)
 
     const qint64 id = m_nextTaskId++;
     task->setId(id);
+    task->setBasePriority(taskTypePriority(task->type()));   // 按类型设初始优先级（Guard 高）
     task->markEnqueued(nowMs());
     task->setState(TaskState::Queued);
 
@@ -202,7 +203,7 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
         return false;   // A 方案：同一时间只运行一个模板会话
     }
     if (tpl.type != TemplateType::Scan) {
-        return false;   // Scan 模板只能配 ScanLaunch
+        return false;   // 本重载只承载扫描模板；重点检测走 RxLaunch 重载
     }
     for (const ScanLaunch &launch : launches) {
         if (launch.candidates.isEmpty()) {
@@ -242,18 +243,16 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
 
     beginSession(tpl);
 
-    // Primary → 控守（MonitorTask），DMRx → 坚守（GuardTask），类型由模板决定。
-    const bool asMonitor = (tpl.type == TemplateType::Primary);
+    // Primary → 重点扫描（MonitorScanTask：freq/sf/bw 固定，任务内 4 CR 游标遍历）；
+    // DMRx → 坚守（GuardTask：固定完整参数）。类型由模板决定。
+    const bool asMonitorScan = (tpl.type == TemplateType::Primary);
 
     for (const RxLaunch &launch : launches) {
-        if (asMonitor && launch.req.execTimes == 0) {
-            continue;   // 控守必须 >0
-        }
-        const qint64 id = asMonitor
-                ? addTask(std::make_unique<MonitorTask>(launch))
+        const qint64 id = asMonitorScan
+                ? addTask(std::make_unique<MonitorScanTask>(launch))
                 : addTask(std::make_unique<GuardTask>(launch));
-        emit taskQueued(id, asMonitor
-                                ? static_cast<int>(TaskType::Monitor)
+        emit taskQueued(id, asMonitorScan
+                                ? static_cast<int>(TaskType::MonitorScan)
                                 : static_cast<int>(TaskType::Guard));
         m_dispatcher->enqueue(id);
     }
@@ -454,9 +453,29 @@ void TaskManager::finishTask(qint64 taskId, TaskState state,
     const bool wasRunning = (task->state() == TaskState::Running
                              || task->state() == TaskState::Stopping ||
                              task->state() == TaskState::Aborted);
+    // 用户停止（取消/已发 STOP）与设备移除必须终止，不允许多步续跑。
+    const bool userStopped = (state == TaskState::Cancelled
+                              || task->state() == TaskState::Stopping);
 
     task->setState(state);
     m_running.remove(taskChipKey(deviceId, chip));
+
+    // 多步任务未走完：推进游标后重新入队续跑——不发结束信号、不删任务。
+    // 目前仅重点扫描是多步任务：dynamic_cast 能力查询，单步任务 cast 为空直接收尾
+    // （与 New 的任务特判风格一致，APQLoraScheduler.cpp:1643/2691）。
+    // 单步超时/固件错误视为"该组合无果"，跳过继续（CRRecvMission 试错语义）；
+    // 整体耗时 = 组合数 × 单步窗口，天然有界。
+    if (!userStopped && errorCode != TaskErrDeviceRemoved) {
+        auto *monitorScan = dynamic_cast<MonitorScanTask *>(task);
+        if (monitorScan && monitorScan->advance()) {
+            task->setState(TaskState::Queued);
+            // 顺序关键：先回队（queueChanged 时任务已在队列，endSessionIfIdle 不会
+            // 因 running 刚清空而误收会话），再释放芯片触发重新派发。
+            m_dispatcher->enqueue(taskId);
+            m_dispatcher->markChipIdle(deviceId, chip);
+            return;
+        }
+    }
 
     if (state == TaskState::Finished) {
         emit taskDone(taskId, deviceId, chip, hits);

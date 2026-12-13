@@ -45,6 +45,7 @@ HEADERS += \
     guardcapturepage.h \
     itaskcommandport.h \
     itaskcontext.h \
+    itaskparamsource.h \
     keymonitorpage.h \
     loracommonstruct.h \
     loradevice.h \
@@ -62,6 +63,7 @@ HEADERS += \
     tasktypes.h \
     tcptransport.h \
     tcpservice.h \
+    uiparamsource.h \
     3rdparty/qcustomplot/qcustomplot.h \
     tcpmanager.h
 
