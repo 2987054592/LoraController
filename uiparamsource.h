@@ -47,7 +47,7 @@ public:
 
     // ================= ITaskParamSource =================
 
-    TaskTemplate template() override { return m_tpl; }
+    TaskTemplate tpl() override { return m_tpl; }
 
     // 场景 1：扫描开局——完整参数透传；类型不对返回空
     QList<ScanLaunch> scanLaunches() override

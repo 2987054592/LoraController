@@ -41,7 +41,7 @@ public:
 
     // ---- 开局 ----
     // 模板身份：DB 实现从模板表读，UI 实现现场给；查无时 id < 0。
-    virtual TaskTemplate template() = 0;
+    virtual TaskTemplate tpl() = 0;
     // 各类任务的参数装载；返回空列表 = 该类无任务可下。
     virtual QList<ScanLaunch> scanLaunches() = 0;        // 扫描模板 → ScanTask（盲扫，完整参数）
     virtual QList<RxLaunch>   monitorScanLaunches() = 0; // 重点检测模板 → MonitorScanTask（CR 遍历）

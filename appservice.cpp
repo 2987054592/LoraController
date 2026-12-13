@@ -191,7 +191,7 @@ bool AppService::startTemplate(ITaskParamSource *src)
         return false;
     }
 
-    const TaskTemplate tpl = src->template();
+    const TaskTemplate tpl = src->tpl();
     if (tpl.id < 0) {
         return false;   // 来源里没有有效模板
     }
