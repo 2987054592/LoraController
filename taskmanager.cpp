@@ -67,6 +67,11 @@ void TaskManager::clearChipTaskPolicies()
 
 bool TaskManager::isChipTaskAllowed(quint8 deviceId, quint8 chip, int taskType) const
 {
+    // 驻守芯片禁重点任务（对齐 New Scheduler:1085-1088 的资格关闭）。
+    if (m_garrison.isGarrisoned(deviceId, chip)
+            && GarrisonManager::garrisonForbids(taskType)) {
+        return false;
+    }
     // 整体禁止任务策略里匹配到该设备该芯片，即按禁止列表过滤。
     for (const ChipTaskPolicy &policy : m_chipPolicies) {
         if (policy.deviceId == deviceId && policy.chip == chip) {
@@ -216,6 +221,7 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
     for (const ScanLaunch &launch : launches) {
         const qint64 id = addTask(std::make_unique<ScanTask>(launch));
         emit taskQueued(id, static_cast<int>(TaskType::Scan));
+        m_garrison.enter(launch.candidates);   // 扫描候选集 = 驻守（决策点 1：自动推导）
         m_dispatcher->enqueue(id);
     }
 
@@ -270,6 +276,7 @@ void TaskManager::stopSession()
         return;
     }
     stopAll();
+    m_garrison.leave();   // 会话结束，恢复芯片的重点任务资格（决策点 2/3：自动弹性）
 
     m_session.active = false;
     m_session.endedMs = nowMs();

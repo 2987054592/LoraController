@@ -10,6 +10,7 @@
 #include <QList>
 
 #include "abstracttask.h"
+#include "garrisonmanager.h"
 #include "itaskcontext.h"
 #include "taskdispatcher.h"
 #include "loracommonstruct.h"
@@ -59,6 +60,13 @@ public:
     qint64 currentTemplateId() const;
     qint64 runningTaskId(DeviceId deviceId, quint8 chip) const;
 
+    // 弹性芯片查询：升级链派生重点任务时的候选来源（SignalTaskTracker 用）。
+    // allOnlineChips 由调用方从 DeviceManager 组装（设备在线 × chipCount）。
+    QList<ChipRef> elasticChips(const QList<ChipRef> &allOnlineChips) const
+    {
+        return m_garrison.elasticChips(allOnlineChips);
+    }
+
     // 整体设置芯片禁止任务策略：UI 一次传入一批 ChipTaskPolicy。
     void setChipTaskPolicies(const QList<ChipTaskPolicy> &policies);
     void clearChipTaskPolicies();
@@ -96,6 +104,7 @@ private:
     std::unordered_map<qint64, std::unique_ptr<AbstractTask>> m_tasks;
     QHash<quint64, qint64> m_running;   // chipKey -> taskId
     QList<ChipTaskPolicy> m_chipPolicies;   // 芯片禁止任务策略（整体）
+    GarrisonManager m_garrison;             // 驻守芯片（扫描会话占用，禁重点任务）
     QTimer *m_timeoutTimer = nullptr;
     qint64 m_nextTaskId = 1;
     qint64 m_nextSessionId = 0;

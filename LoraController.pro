@@ -45,6 +45,7 @@ HEADERS += \
     guardcapturepage.h \
     itaskcommandport.h \
     itaskcontext.h \
+    garrisonmanager.h \
     itaskparamsource.h \
     keymonitorpage.h \
     loracommonstruct.h \
