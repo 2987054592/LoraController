@@ -39,3 +39,39 @@ QTabWidget QDoubleSpinBox {
 QTabWidget QPushButton {
     padding: 6px 18px;
 }
+
+/* ========== 弹窗（无边框 QDialog） ========== */
+/* 上方放大规则是 QTabWidget 后代选择器，弹窗不在 QTabWidget 里，需单独补一组 */
+#BaseDialog QLineEdit,
+#BaseDialog QComboBox,
+#BaseDialog QSpinBox,
+#BaseDialog QDoubleSpinBox,
+#BaseDialog QLabel,
+#BaseDialog QPushButton,
+#BaseDialog QGroupBox,
+#BaseDialog QCheckBox,
+#BaseDialog QRadioButton,
+#BaseDialog QTableView {
+    font-size: 14pt;
+}
+
+/* 弹窗里的输入框给一点内边距，与页签内表单保持一致 */
+#BaseDialog QLineEdit,
+#BaseDialog QComboBox,
+#BaseDialog QSpinBox,
+#BaseDialog QDoubleSpinBox {
+    padding: 4px 8px;
+}
+
+/* 弹窗标题 */
+#BaseDialogTitle {
+    font-size: 16pt;
+    font-weight: bold;
+}
+
+/* 弹窗底部按钮：独立 objectName，不受全局 QToolButton 规则影响 */
+#BaseDialogCancelButton,
+#BaseDialogConfirmButton {
+    padding: 0;
+    font-size: 14pt;
+}

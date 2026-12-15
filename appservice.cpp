@@ -109,12 +109,12 @@ QList<ChipRef> AppService::allOnlineChips() const
     if (!m_devices) {
         return out;
     }
-    const QList<DeviceSummary> list = m_devices->devices();
-    for (const DeviceSummary &dev : list) {
-        if (!dev.online)
+    const QList<LoraDevice *> list = m_devices->devices();
+    for (LoraDevice *dev : list) {
+        if (!dev || !dev->isBound())
             continue;
-        for (quint8 chip = 1; chip < dev.chipCount; ++chip) {
-            out.append(ChipRef{dev.id, chip});
+        for (quint8 chip = 1; chip < dev->chipCount(); ++chip) {
+            out.append(ChipRef{dev->deviceId(), chip});
         }
     }
     return out;
@@ -221,7 +221,7 @@ bool AppService::startTemplate(ITaskParamSource *src, qint64 templateId,
         return false;
     }
 
-    const TaskTemplate tpl = src->template(templateId);
+    const TaskTemplate tpl = src->loadTemplate(templateId);
     if (tpl.id < 0) {
         return false;   // db 里查无模板
     }

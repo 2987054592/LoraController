@@ -55,7 +55,7 @@ public:
 
     // ---- 开局 ----
     // 模板身份：从 db 读（查无时 id < 0）。
-    virtual TaskTemplate template(qint64 templateId) = 0;
+    virtual TaskTemplate loadTemplate(qint64 templateId) = 0;
     // 各类任务的参数装载；返回空列表 = 该类无条目可下。
     virtual QList<ScanLaunch> scanLaunches(qint64 templateId) = 0;          // is_enable=1 条目
     virtual QList<RxLaunch>   monitorScanLaunches(qint64 templateId) = 0;   // cr 位图多位（遍历确认）

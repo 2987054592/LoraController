@@ -19,7 +19,7 @@ public:
     explicit DbParamSource(TemplateService *ts) : m_ts(ts) {}
 
     // ---- 开局 ----
-    TaskTemplate template(qint64 templateId) override
+    TaskTemplate loadTemplate(qint64 templateId) override
     {
         TaskTemplate t;
         TemplateInfo info;
@@ -180,9 +180,9 @@ private:
     static quint32 stepOrDefault(quint32 step) { return step == 0 ? 100000u : step; }
 
     // SF 位图 → SF 列表（位图定义：bit0=SF6 … bit6=SF12）
-    static QList<quint8> sfBitToList(quint16 sfBit)
+    static QVector<quint8> sfBitToList(quint16 sfBit)
     {
-        QList<quint8> out;
+        QVector<quint8> out;
         for (int n = 0; n < 7; ++n) {
             if (sfBit & (1u << n))
                 out.append(quint8(n + 6));

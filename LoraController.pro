@@ -13,6 +13,7 @@ INCLUDEPATH += $$PWD $$PWD/3rdparty/qcustomplot
 SOURCES += \
     appmanager.cpp \
     appservice.cpp \
+    basedialog.cpp \
     commonoperation.cpp \
     ctable.cpp \
     datamanager.cpp \
@@ -42,6 +43,7 @@ HEADERS += \
     abstracttask.h \
     appmanager.h \
     appservice.h \
+    basedialog.h \
     commonoperation.h \
     ctable.h \
     datamanager.h \
