@@ -24,6 +24,22 @@ struct DeviceSummary {
     quint8 chipCount = 0;
 };
 
+// 单芯片状态摘要：UI 展示用，字段取自固件上报的 lora_ap_stat_t。
+struct ChipStatusSummary {
+    quint8  chip = 0;
+    quint8  kind = 0;            // 当前任务类型（ap_lora_packet_type_t）
+    quint8  phase = 0;
+    quint8  result = 0;
+    bool    running = false;
+    quint8  errCode = 0;
+    quint32 tableLen = 0;
+    quint32 roundCnt = 0;
+    quint32 roundLimit = 0;      // 0 = 无限轮
+    quint32 hits = 0;
+    quint32 curIdx = 0;
+    quint32 tickMs = 0;
+};
+
 // UI 用例入口：只暴露“查设备 / 开任务 / 停任务”等用例。
 class AppService : public QObject
 {
@@ -41,6 +57,11 @@ public:
     bool queryDeviceInfo(DeviceId id,
                          std::function<void(bool ok, int errorCode,
                                             const DeviceSummary &info)> cb);
+
+    // 查询某台设备的全部芯片运行状态（CH_STATUS 主动查询）。
+    bool queryChStatus(DeviceId id,
+                       std::function<void(bool ok, int errorCode,
+                                          const QList<ChipStatusSummary> &chips)> cb);
 
     // 任务用例：创建任务并返回 taskId；0 表示失败。
     // Launch = 请求 + 目标候选集（一一对应），候选必须非空。

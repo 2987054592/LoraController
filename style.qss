@@ -64,14 +64,14 @@ QTabWidget QPushButton {
 }
 
 /* 弹窗标题 */
-#BaseDialogTitle {
+#BaseDialog QLabel#titleLabel {
     font-size: 16pt;
     font-weight: bold;
 }
 
 /* 弹窗底部按钮：独立 objectName，不受全局 QToolButton 规则影响 */
-#BaseDialogCancelButton,
-#BaseDialogConfirmButton {
+#BaseDialog QPushButton#cancelButton,
+#BaseDialog QPushButton#confirmButton {
     padding: 0;
     font-size: 14pt;
 }

@@ -5,8 +5,8 @@
 #include "lorascanmodel.h"
 #include "appservice.h"
 #include "dataservice.h"
+#include "devicestatusdialog.h"
 
-#include <QDebug>
 ScanDetectPage::ScanDetectPage(QWidget *parent)
     : QWidget(parent)
     , ui(new Ui::ScanDetectPage)
@@ -52,32 +52,15 @@ void ScanDetectPage::setDataService(DataService *service)
     m_dataService = service;
 }
 
-/* 查看设备状态：对全部在线设备逐一发起设备信息查询（每台带独立回调） */
+/* 查看设备状态：打开状态弹窗，按 MCU 分组展示各芯片运行状态 */
 void ScanDetectPage::onQueryDeviceInfoClicked()
 {
     if (!m_appService) {
         return;
     }
 
-    const QList<DeviceSummary> devs = m_appService->devices();
-    if (devs.isEmpty()) {
-        qDebug() << "[ScanDetectPage] 没有在线设备";
-        return;
-    }
-
-    for (const DeviceSummary &dev : devs) {
-        m_appService->queryDeviceInfo(dev.id,
-            [dev](bool ok, int errorCode, const DeviceSummary &info) {
-                if (!ok) {
-                    qDebug() << "[ScanDetectPage] 设备" << dev.id
-                             << "查询失败, err:" << errorCode;
-                    return;
-                }
-                qDebug() << "[ScanDetectPage] 设备" << dev.id
-                         << " MCU_ID=" << info.mcuId
-                         << " 固件版本=" << info.fwVersion;
-            });
-    }
+    DeviceStatusDialog dlg(m_appService, window());
+    dlg.exec();
 }
 
 void ScanDetectPage::InitPagehelper() {

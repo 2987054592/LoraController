@@ -21,6 +21,7 @@ SOURCES += \
     dataservice.cpp \
     devicemanager.cpp \
     deviceservice.cpp \
+    devicestatusdialog.cpp \
     guardcapturepage.cpp \
     keymonitorpage.cpp \
     loradevice.cpp \
@@ -51,6 +52,7 @@ HEADERS += \
     dataservice.h \
     devicemanager.h \
     deviceservice.h \
+    devicestatusdialog.h \
     guardcapturepage.h \
     itaskcommandport.h \
     itaskcontext.h \
@@ -81,6 +83,8 @@ HEADERS += \
     tcpmanager.h
 
 FORMS += \
+    basedialog.ui \
+    devicestatusdialog.ui \
     guardcapturepage.ui \
     keymonitorpage.ui \
     mainwindow.ui \

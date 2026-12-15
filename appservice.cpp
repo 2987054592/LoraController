@@ -177,6 +177,50 @@ bool AppService::queryDeviceInfo(DeviceId id,
         });
 }
 
+bool AppService::queryChStatus(DeviceId id,
+                               std::function<void(bool ok, int errorCode,
+                                                  const QList<ChipStatusSummary> &chips)> cb)
+{
+    if (!m_devices || !m_devices->device(id)) {
+        return false;
+    }
+
+    return m_devices->queryChStatus(
+        id,
+        [cb](bool ok, int errorCode, const lora_ap_ch_status_t &res) {
+            QList<ChipStatusSummary> chips;
+            if (ok) {
+                // 固件约定：空槽/未挂载芯片的 chip 字段为 0，按 channel_count 与 chip 过滤
+                const int count = qMin<int>(res.channel_count, 4);
+                for (int i = 0; i < count; ++i) {
+                    const lora_ap_stat_t &st = res.ch[i];
+                    if (st.chip == 0) {
+                        continue;
+                    }
+
+                    ChipStatusSummary s;
+                    s.chip = st.chip;
+                    s.kind = st.kind;
+                    s.phase = st.phase;
+                    s.result = st.result;
+                    s.running = st.running != 0;
+                    s.errCode = st.err_code;
+                    s.tableLen = st.table_len;
+                    s.roundCnt = st.round_cnt;
+                    s.roundLimit = st.round_limit;
+                    s.hits = st.hits;
+                    s.curIdx = st.cur_idx;
+                    s.tickMs = st.tick_ms;
+                    chips.append(s);
+                }
+            }
+
+            if (cb) {
+                cb(ok, errorCode, chips);
+            }
+        });
+}
+
 qint64 AppService::submitScan(const ScanLaunch &launch)
 {
     return m_tasks ? m_tasks->submitScan(launch) : 0;

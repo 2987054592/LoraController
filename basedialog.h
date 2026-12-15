@@ -3,11 +3,12 @@
 
 #include <QDialog>
 
-class QLabel;
-class QPushButton;
+namespace Ui {
+class BaseDialog;
+}
 
 // 弹窗统一外壳：无边框、不可拖动、固定尺寸（父窗口 80%）居中。
-// 只提供标题区 + 内容容器 + 底部“取消 / 确定”按钮；
+// 布局与控件（标题 / 内容容器 / 底部按钮）由 basedialog.ui 定义；
 // 内容区的布局结构由子类自行决定，外壳不干预。
 // 关闭即取消：Esc、取消按钮都走 requestClose()。
 class BaseDialog : public QDialog
@@ -26,6 +27,10 @@ public slots:
     void requestClose();          // 取消 / 关闭：canClose() 通过后 reject()
 
 protected:
+    // 只读弹窗（如状态展示）可隐藏“取消”，只留一个关闭按钮
+    void setCancelVisible(bool visible);
+    void setConfirmText(const QString &text);
+
     // 返回 false 时保持弹窗打开（子类可在此提示“有未保存修改”）
     virtual bool canClose() const;
     // 确定按钮：默认 accept()；子类覆写后自行完成校验与落库，
@@ -36,12 +41,7 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
-    void buildChrome();
-
-    QLabel      *m_titleLabel    = nullptr;
-    QWidget     *m_contentWidget = nullptr;
-    QPushButton *m_cancelButton  = nullptr;
-    QPushButton *m_confirmButton = nullptr;
+    Ui::BaseDialog *ui = nullptr;
 };
 
 #endif // BASEDIALOG_H

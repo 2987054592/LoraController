@@ -1,17 +1,18 @@
 #include "basedialog.h"
+#include "ui_basedialog.h"
 
 #include <QGuiApplication>
-#include <QHBoxLayout>
 #include <QKeyEvent>
-#include <QLabel>
 #include <QPushButton>
 #include <QScreen>
-#include <QVBoxLayout>
 
 BaseDialog::BaseDialog(QWidget *parent)
     : QDialog(parent)
+    , ui(new Ui::BaseDialog)
 {
     setObjectName(QStringLiteral("BaseDialog"));
+    ui->setupUi(this);
+
     // 无边框 + 模态：不可拖动、无系统标题栏，exec() 阻塞
     setWindowFlags(windowFlags() | Qt::FramelessWindowHint);
     setModal(true);
@@ -27,21 +28,25 @@ BaseDialog::BaseDialog(QWidget *parent)
     }
     setFixedSize(target);
 
-    buildChrome();
+    connect(ui->cancelButton, &QPushButton::clicked,
+            this, &BaseDialog::requestClose);
+    connect(ui->confirmButton, &QPushButton::clicked,
+            this, &BaseDialog::onConfirm);
 }
 
-BaseDialog::~BaseDialog() = default;
+BaseDialog::~BaseDialog()
+{
+    delete ui;
+}
 
 void BaseDialog::setTitle(const QString &text)
 {
-    if (m_titleLabel) {
-        m_titleLabel->setText(text);
-    }
+    ui->titleLabel->setText(text);
 }
 
 QWidget *BaseDialog::contentWidget() const
 {
-    return m_contentWidget;
+    return ui->contentWidget;
 }
 
 void BaseDialog::requestClose()
@@ -57,46 +62,19 @@ bool BaseDialog::canClose() const
     return true;
 }
 
+void BaseDialog::setCancelVisible(bool visible)
+{
+    ui->cancelButton->setVisible(visible);
+}
+
+void BaseDialog::setConfirmText(const QString &text)
+{
+    ui->confirmButton->setText(text);
+}
+
 void BaseDialog::onConfirm()
 {
     accept();
-}
-
-void BaseDialog::buildChrome()
-{
-    QVBoxLayout *root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 12, 16, 16);
-    root->setSpacing(10);
-
-    // ---- 标题区 ----
-    m_titleLabel = new QLabel(this);
-    m_titleLabel->setObjectName(QStringLiteral("BaseDialogTitle"));
-    root->addWidget(m_titleLabel);
-
-    // ---- 内容区：空容器，布局由子类自建 ----
-    m_contentWidget = new QWidget(this);
-    m_contentWidget->setObjectName(QStringLiteral("BaseDialogContent"));
-    root->addWidget(m_contentWidget, 1);
-
-    // ---- 底部按钮区：取消 / 确定 并排，右对齐 ----
-    QHBoxLayout *footer = new QHBoxLayout;
-    footer->setContentsMargins(0, 0, 0, 0);
-    footer->setSpacing(12);
-    footer->addStretch();
-
-    m_cancelButton = new QPushButton(QStringLiteral("取消"), this);
-    m_cancelButton->setObjectName(QStringLiteral("BaseDialogCancelButton"));
-    m_cancelButton->setFixedSize(112, 44);
-    connect(m_cancelButton, &QPushButton::clicked, this, &BaseDialog::requestClose);
-
-    m_confirmButton = new QPushButton(QStringLiteral("确定"), this);
-    m_confirmButton->setObjectName(QStringLiteral("BaseDialogConfirmButton"));
-    m_confirmButton->setFixedSize(112, 44);
-    connect(m_confirmButton, &QPushButton::clicked, this, &BaseDialog::onConfirm);
-
-    footer->addWidget(m_cancelButton);
-    footer->addWidget(m_confirmButton);
-    root->addLayout(footer);
 }
 
 void BaseDialog::showEvent(QShowEvent *event)
