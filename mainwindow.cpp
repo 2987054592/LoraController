@@ -7,11 +7,14 @@
 #include <qDebug>
 
 #include "appservice.h"
+#include "dataservice.h"
 
-MainWindow::MainWindow(AppService *appService, QWidget *parent)
+MainWindow::MainWindow(AppService *appService, DataService *dataService,
+                       QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
     , m_appService(appService)
+    , m_dataService(dataService)
 {
     ui->setupUi(this);
     initUi();
@@ -52,8 +55,9 @@ void MainWindow::initUi() {
         }
     });
 
-    // 页面只拿 AppService，由 MainWindow 统一注入
+    // 页面只拿两个门面（任务/数据），由 MainWindow 统一注入
     ui->page_7->setAppService(m_appService);
+    ui->page_7->setDataService(m_dataService);
 }
 
 void MainWindow::initTcp() {

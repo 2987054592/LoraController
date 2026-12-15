@@ -251,8 +251,8 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
     if (m_session.active) {
         return false;   // A 方案：同一时间只运行一个模板会话
     }
-    if (tpl.type != TemplateType::Primary && tpl.type != TemplateType::DMRx) {
-        return false;   // RxLaunch 只配重点监测/控守模板
+    if (tpl.type != TemplateType::DMRx) {
+        return false;   // 本重载只承载控守模板（固定完整参数 → GuardTask）
     }
     for (const RxLaunch &launch : launches) {
         if (launch.candidates.isEmpty()) {
@@ -262,17 +262,55 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
 
     beginSession(tpl);
 
-    // Primary → 重点扫描（MonitorScanTask：freq/sf/bw 固定，任务内 4 CR 游标遍历）；
-    // DMRx → 坚守（GuardTask：固定完整参数）。类型由模板决定。
-    const bool asMonitorScan = (tpl.type == TemplateType::Primary);
-
     for (const RxLaunch &launch : launches) {
-        const qint64 id = asMonitorScan
-                ? addTask(std::make_unique<MonitorScanTask>(launch))
-                : addTask(std::make_unique<GuardTask>(launch));
-        emit taskQueued(id, asMonitorScan
-                                ? static_cast<int>(TaskType::MonitorScan)
-                                : static_cast<int>(TaskType::Guard));
+        const qint64 id = addTask(std::make_unique<GuardTask>(launch));
+        emit taskQueued(id, static_cast<int>(TaskType::Guard));
+        m_dispatcher->enqueue(id);
+    }
+
+    if (m_session.taskCount == 0) {
+        endSessionIfIdle();
+        return false;
+    }
+    return true;
+}
+
+bool TaskManager::startTemplate(const TaskTemplate &tpl,
+                                const QList<RxLaunch> &scanItems,
+                                const QList<RxLaunch> &monitorItems)
+{
+    if (m_session.active) {
+        return false;   // A 方案：同一时间只运行一个模板会话
+    }
+    if (tpl.type != TemplateType::Primary) {
+        return false;   // 本重载只承载重点检测模板（条目化混合下发）
+    }
+    const int total = scanItems.size() + monitorItems.size();
+    Q_UNUSED(total);
+    for (const RxLaunch &launch : scanItems) {
+        if (launch.candidates.isEmpty()) {
+            return false;
+        }
+    }
+    for (const RxLaunch &launch : monitorItems) {
+        if (launch.candidates.isEmpty()) {
+            return false;
+        }
+    }
+
+    beginSession(tpl);
+
+    // 条目按 cr 位图分流（模板表 cr 列）：
+    //   scanItems    → MonitorScanTask（cr 位图多位，任务内逐 CR 遍历确认）
+    //   monitorItems → MonitorTask（cr 位图单位，参数完整固定监测）
+    for (const RxLaunch &launch : scanItems) {
+        const qint64 id = addTask(std::make_unique<MonitorScanTask>(launch));
+        emit taskQueued(id, static_cast<int>(TaskType::MonitorScan));
+        m_dispatcher->enqueue(id);
+    }
+    for (const RxLaunch &launch : monitorItems) {
+        const qint64 id = addTask(std::make_unique<MonitorTask>(launch));
+        emit taskQueued(id, static_cast<int>(TaskType::Monitor));
         m_dispatcher->enqueue(id);
     }
 

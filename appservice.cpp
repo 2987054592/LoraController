@@ -34,11 +34,18 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
                 s.freqHz = hit.freq_hz;
                 s.sf = hit.sf;
                 s.bw = hit.bw;
+                 s.cr = hit.cr;           // RX 解调参数（遗留 #29 补齐，升级确认结果）
+                s.ldro = hit.ldro;
+                s.crc = hit.crc;
+                s.header = hit.header;
+                s.iq = hit.iq;
                 s.rssi = hit.rssi;
                 s.snr = hit.snr;
                 s.tag = hit.tag;
                 s.lastSeenMs = hit.last_seen_ms;
                 s.frameCnt = hit.frame_cnt;
+                s.kind = hit.kind;       // 1=真命中 2=疑似（升级链据此决定固定任务/遍历任务）
+                s.dataLen = hit.data_len; // 实际负载长度（升级时作为 pktLen）
                 emit hitReceived(s);
             });
 
@@ -94,6 +101,23 @@ bool AppService::isRunning() const
 int AppService::deviceCount() const
 {
     return m_devices ? m_devices->devices().size() : 0;
+}
+
+QList<ChipRef> AppService::allOnlineChips() const
+{
+    QList<ChipRef> out;
+    if (!m_devices) {
+        return out;
+    }
+    const QList<DeviceSummary> list = m_devices->devices();
+    for (const DeviceSummary &dev : list) {
+        if (!dev.online)
+            continue;
+        for (quint8 chip = 1; chip < dev.chipCount; ++chip) {
+            out.append(ChipRef{dev.id, chip});
+        }
+    }
+    return out;
 }
 
 QList<DeviceSummary> AppService::devices() const
@@ -190,25 +214,53 @@ bool AppService::startTemplate(const TaskTemplate &tpl,
     return m_tasks && m_tasks->startTemplate(tpl, launches);
 }
 
-bool AppService::startTemplate(ITaskParamSource *src)
+bool AppService::startTemplate(ITaskParamSource *src, qint64 templateId,
+                               const QList<ChipRef> &candidates)
 {
     if (!m_tasks || !src) {
         return false;
     }
 
-    const TaskTemplate tpl = src->tpl();
+    const TaskTemplate tpl = src->template(templateId);
     if (tpl.id < 0) {
-        return false;   // 来源里没有有效模板
+        return false;   // db 里查无模板
     }
 
-    // 按模板类型装载对应任务列表，转交 TaskManager 既有重载（类型不匹配由其校验）。
+    // 按模板类型装载条目。候选回填规则：条目自己带了芯片（扫描条目表有 device_id/chip）就沿用，
+    // 没带（重点扫描/控守条目）才用调用方给的全局候选集补齐——目标与来源分离。
     switch (tpl.type) {
-    case TemplateType::Scan:
-        return m_tasks->startTemplate(tpl, src->scanLaunches());
-    case TemplateType::Primary:
-        return m_tasks->startTemplate(tpl, src->monitorScanLaunches());
-    case TemplateType::DMRx:
-        return m_tasks->startTemplate(tpl, src->guardLaunches());
+    case TemplateType::Scan: {
+        QList<ScanLaunch> launches = src->scanLaunches(templateId);
+        for (ScanLaunch &l : launches) {
+            if (l.candidates.isEmpty())
+                l.candidates = candidates;
+            if (l.candidates.isEmpty())
+                return false;   // 该条目没有目标芯片
+        }
+        return m_tasks->startTemplate(tpl, launches);
+    }
+    case TemplateType::Primary: {
+        // 重点扫描条目按 cr 位图分流：多位 → MonitorScanTask（遍历），单位 → MonitorTask（固定）
+        QList<RxLaunch> scanItems = src->monitorScanLaunches(templateId);
+        QList<RxLaunch> monitorItems = src->monitorLaunches(templateId);
+        for (RxLaunch &l : scanItems) {
+            if (l.candidates.isEmpty())
+                l.candidates = candidates;
+        }
+        for (RxLaunch &l : monitorItems) {
+            if (l.candidates.isEmpty())
+                l.candidates = candidates;
+        }
+        return m_tasks->startTemplate(tpl, scanItems, monitorItems);
+    }
+    case TemplateType::DMRx: {
+        QList<RxLaunch> launches = src->guardLaunches(templateId);
+        for (RxLaunch &l : launches) {
+            if (l.candidates.isEmpty())
+                l.candidates = candidates;
+        }
+        return m_tasks->startTemplate(tpl, launches);
+    }
     default:
         return false;
     }

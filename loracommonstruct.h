@@ -43,6 +43,7 @@ struct loraDeviceInfo {
     uint8_t mac[6];
     uint8_t crc;
 };
+static_assert(sizeof(loraDeviceInfo) == 57, "device info must be 57B");
 #pragma pack(pop)
 
 /* ============================ 协议对齐(mcuDevelop/LoraStruct.h) ============================ */
@@ -120,11 +121,21 @@ struct HitSummary {
     quint32 freqHz = 0;
     quint8 sf = 0;
     quint8 bw = 0;
+    // RX 解调参数（命中帧自带，升级链确认结果用——遗留 #29 补齐）
+    quint8 cr = 0;
+    quint8 ldro = 0;
+    quint8 crc = 0;
+    quint8 header = 0;
+    quint8 iq = 0;
     qint16 rssi = 0;
     qint8 snr = 0;
     quint16 tag = 0;
     quint32 lastSeenMs = 0;
     quint8 frameCnt = 0;
+    // 升级分流依据（固件命中帧自带）
+    quint8 kind = 0;        // 1=RX 成功（参数已确认）2=CAD 命中但 RX 超时（疑似，需遍历确认）
+    quint8 dataLen = 0;     // 收到的负载长度（字节，0=未解析）
+    quint16 sfBit = 0;      // SF 覆盖位图（仅数据表回读用：bit n = SF(n+5)；实时路径为 0）
 };
 
 struct TaskSummary {
@@ -143,6 +154,7 @@ struct TaskSummary {
 struct ScanBwGroup {
     quint8 bw = 0x04;            // 0x04/0x05/0x06 = 125/250/500K
     QVector<quint8> sf;          // 5..12，最多 LORA_DYN_MAX_SF 个
+    quint32 stepHz = 0;          // 本组扫频步进（Hz）；0 = 回退到 ScanRequest::freqStepHz
 };
 
 struct ScanRequest {
@@ -154,13 +166,16 @@ struct ScanRequest {
     QVector<ScanBwGroup> groups; // 1..LORA_DYN_MAX_GROUP 组
 };
 
-/* 控守/坚守任务请求：单点 RX 参数。 */
+/* 控守/坚守/重点扫描任务请求：单点 RX 参数。
+ * crMask 只服务于上位机的"重点扫描"多步遍历（哪些 CR 需要试），不下发固件；
+ * 每一步下发时把 cr 覆盖成当前游标对应的单值。 */
 struct RxTaskRequest {
     quint8  chip = 1;
     quint32 freqHz = 433000000;
     quint8  sf = 8;
     quint8  bw = 0x04;
     quint8  cr = 1;
+    quint8  crMask = 0x0F;   // 待试 CR 位图：bit0=CR1 … bit3=CR4（任务层内部使用）
     quint8  ldro = 0;
     quint8  header = 0;
     quint8  iq = 0;

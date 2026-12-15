@@ -7,6 +7,7 @@
 #include "lorascanmodel.h"
 class lorascanmodel;
 class AppService;
+class DataService;
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -29,6 +30,7 @@ public:
     lorascanmodel *scanModel() const;
 
     void setAppService(AppService *service);
+    void setDataService(DataService *service);
 
 signals:
     void operationClicked(int row, const commonoperation &operation);
@@ -41,6 +43,7 @@ private:
     Ui::ScanDetectPage *ui;
     lorascanmodel *m_scanModel = nullptr;
     AppService *m_appService = nullptr;
+    DataService *m_dataService = nullptr;
     void InitPagehelper();
     void InitUi();
 };

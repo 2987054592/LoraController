@@ -1,0 +1,388 @@
+#include "datamanager.h"
+
+#include <QCoreApplication>
+#include <QRandomGenerator>
+#include <QDir>
+#include <QSqlError>
+#include <QSqlQuery>
+
+DataManager::DataManager(QObject *parent)
+    : QObject(parent)
+{
+}
+
+bool DataManager::initialize(int poolSizePerDb)
+{
+
+    const QString dir = QCoreApplication::applicationDirPath() + QStringLiteral("/db");
+    QDir().mkpath(dir);
+    m_sysPath  = dir + QStringLiteral("/loraSystem.db");
+    m_dataPath = dir + QStringLiteral("/loraData.db");
+
+    for (int i = 0; i < poolSizePerDb; ++i) {
+        if (!openConnection(QStringLiteral("sys_%1").arg(i), DbRole::System))
+            return false;
+        if (!openConnection(QStringLiteral("data_%1").arg(i), DbRole::Data))
+            return false;
+    }
+    return !m_freeSys.isEmpty() && !m_freeData.isEmpty();
+}
+
+bool DataManager::openConnection(const QString &name, DbRole role)
+{
+    QSqlDatabase db = QSqlDatabase::contains(name)
+                          ? QSqlDatabase::database(name)
+                          : QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+    db.setDatabaseName(role == DbRole::System ? m_sysPath : m_dataPath);
+    if (!db.open()) {
+        return false;
+    }
+    // 多连接同库：给每个连接一个忙等窗口，避免并发写直接抛 database is locked
+    {
+        QSqlQuery pragma(db);
+        pragma.exec(QStringLiteral("PRAGMA busy_timeout=5000"));
+    }
+    const bool ok = (role == DbRole::System) ? createSystemTables(db)
+                                             : createDataTables(db);
+    if (!ok) {
+        return false;
+    }
+    (role == DbRole::System ? m_freeSys : m_freeData).append(name);
+    return true;
+}
+
+QSqlDatabase DataManager::acquire(DbRole role)
+{
+    QMutexLocker locker(&m_mutex);
+    QVector<QString> &pool = (role == DbRole::System) ? m_freeSys : m_freeData;
+    if (pool.isEmpty()) {
+        const QString roleTag = (role == DbRole::System) ? QStringLiteral("sys_extra")
+                                                         : QStringLiteral("data_extra");
+        const QString name = QStringLiteral("%1_%2").arg(roleTag)
+                                 .arg(QRandomGenerator::global()->generate());
+        if (!openConnection(name, role)) {
+            // 新建失败（磁盘满/DB 损坏等）：返回无效连接，上层走 isValid 判断路径。
+            return QSqlDatabase();
+        }
+    }
+    return QSqlDatabase::database(pool.takeLast());
+}
+
+void DataManager::release(const QSqlDatabase &db)
+{
+    // 无效连接没有连接名，不能入池——否则池里会出现空名，后续 acquire 取到后全部失效。
+    if (!db.isValid() || db.connectionName().isEmpty()) {
+        return;
+    }
+    QMutexLocker locker(&m_mutex);
+    // 按连接名前缀归还到对应池
+    if (db.connectionName().startsWith(QStringLiteral("sys_"))) {
+        m_freeSys.append(db.connectionName());
+    } else {
+        m_freeData.append(db.connectionName());
+    }
+}
+
+// ================= 配置库（loraSystem.db，4 表） =================
+
+bool DataManager::createSystemTables(const QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    const QStringList ddl = {
+// ================= 模板域 =================
+// ---- template_record：模板身份 ----
+// 一行 = 用户创建的一个模板；任务必须通过模板启动（创建模板 → 存库 → 选模板启动）。
+// 升级策略不在本表，已上提到各类型的 profile 表（宏观层）。
+//   id            模板自增主键；各条目表的 template_id 引用它
+//   type          模板类型，值与 TemplateType 枚举一致：0=Scan 1=Primary 2=DMRx
+//   name          模板名：列表/启动页展示
+//   is_shortcut   快速启动标记：1=启动页/主界面一键即跑
+//   sync_word     网络同步字（模板级唯一；命中帧不带同步字，开局与升级都从这里取）
+//   created_at / updated_at  创建/最后更新时间戳（ms）
+QStringLiteral("CREATE TABLE IF NOT EXISTS template_record ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "type INTEGER NOT NULL DEFAULT 0,"
+               "name TEXT NOT NULL DEFAULT '',"
+               "is_shortcut INTEGER NOT NULL DEFAULT 0,"
+               "sync_word INTEGER NOT NULL DEFAULT 0x3444,"
+               "created_at INTEGER NOT NULL DEFAULT 0,"
+               "updated_at INTEGER NOT NULL DEFAULT 0)"),
+
+// ---- template_scan_profile：扫描策略（1:1 模板）----
+// 只放"整次扫描会话"的规则，与具体芯片参数无关：
+//   is_coverage_assoc       关联 SF：同任务内同频点同 BW 的多 SF 命中归并成一条记录
+//   min_cad_scan_channels   最少固定驻守 CAD 通道数（会话级资源）
+//   exec_times              全表遍历轮数（默认 1）
+//   is_auto_detect / ad_time / ad_count        阀门①：ad_time 分钟内累计命中 ≥ ad_count 次 → 升级重点扫描
+//   is_auto_guard / ac_time / ac_detect_count / ac_count
+//                                              阀门②：ac_time 分钟内累计命中 ≥ ac_detect_count 次
+//                                                      → 跳过重点扫描直达控守；ac_count = 控守后采集次数
+QStringLiteral("CREATE TABLE IF NOT EXISTS template_scan_profile ("
+               "template_id INTEGER PRIMARY KEY,"
+               "is_coverage_assoc INTEGER NOT NULL DEFAULT 1,"
+               "min_cad_scan_channels INTEGER NOT NULL DEFAULT 1,"
+               "exec_times INTEGER NOT NULL DEFAULT 1,"
+               "is_auto_detect INTEGER NOT NULL DEFAULT 0,"
+               "ad_time INTEGER NOT NULL DEFAULT 0,"
+               "ad_count INTEGER NOT NULL DEFAULT 0,"
+               "is_auto_guard INTEGER NOT NULL DEFAULT 0,"
+               "ac_time INTEGER NOT NULL DEFAULT 0,"
+               "ac_detect_count INTEGER NOT NULL DEFAULT 0,"
+               "ac_count INTEGER NOT NULL DEFAULT 0)"),
+
+// ---- template_scan_channel：扫描参数（一行 = 一颗芯片）----
+// 只放该芯片"扫哪里、怎么扫"，不含任何升级策略（策略在 template_scan_profile）。
+//   id / template_id        自增主键 / 所属模板
+//   device_id / chip        MCU 真实设备 ID / 该设备上的芯片号（候选来源）
+//   is_enable               条目级启用开关：启动时只取 is_enable=1
+//   freq_start / freq_stop  扫描频段起止（Hz）
+//   ch_500k_enable / _step / _sf_bit
+//   ch_250k_... / ch_125k_... / ch_625k_...
+//                           4 个 BW 组各自：是否开启 / 扫频步进(Hz) / SF 位图
+//                           SF 位图定义：bit0=SF6 … bit6=SF12（127=SF6~SF12 全选）
+//                           注：固件 lora_bw_t 只有 125/250/500K，62.5K 组当前仅存库不消费
+//   UNIQUE(template_id, device_id, chip)  同一模板同一芯片只允许一行
+QStringLiteral("CREATE TABLE IF NOT EXISTS template_scan_channel ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "template_id INTEGER NOT NULL,"
+               "device_id INTEGER NOT NULL DEFAULT 0,"
+               "chip INTEGER NOT NULL DEFAULT 0,"
+               "is_enable INTEGER NOT NULL DEFAULT 1,"
+               "freq_start INTEGER NOT NULL DEFAULT 433000000,"
+               "freq_stop INTEGER NOT NULL DEFAULT 434000000,"
+               "ch_500k_enable INTEGER NOT NULL DEFAULT 1,"
+               "ch_500k_step INTEGER NOT NULL DEFAULT 100000,"
+               "ch_500k_sf_bit INTEGER NOT NULL DEFAULT 127,"
+               "ch_250k_enable INTEGER NOT NULL DEFAULT 0,"
+               "ch_250k_step INTEGER NOT NULL DEFAULT 100000,"
+               "ch_250k_sf_bit INTEGER NOT NULL DEFAULT 127,"
+               "ch_125k_enable INTEGER NOT NULL DEFAULT 0,"
+               "ch_125k_step INTEGER NOT NULL DEFAULT 100000,"
+               "ch_125k_sf_bit INTEGER NOT NULL DEFAULT 127,"
+               "ch_625k_enable INTEGER NOT NULL DEFAULT 0,"
+               "ch_625k_step INTEGER NOT NULL DEFAULT 100000,"
+               "ch_625k_sf_bit INTEGER NOT NULL DEFAULT 127,"
+               "UNIQUE(template_id, device_id, chip))"),
+
+// ---- template_monitor_profile：重点扫描策略（1:1 模板，宏观层）----
+//   is_auto_guard / ac_time / ac_detect_count / ac_count
+//                           阀门③：ac_time 分钟内累计确认 ≥ ac_detect_count 次 → 升级控守
+QStringLiteral("CREATE TABLE IF NOT EXISTS template_monitor_profile ("
+               "template_id INTEGER PRIMARY KEY,"
+               "is_auto_guard INTEGER NOT NULL DEFAULT 0,"
+               "ac_time INTEGER NOT NULL DEFAULT 0,"
+               "ac_detect_count INTEGER NOT NULL DEFAULT 0,"
+               "ac_count INTEGER NOT NULL DEFAULT 0)"),
+
+// ---- template_monitor：重点扫描条目（N 行/模板）----
+// 一行 = 一个待确认/待监测的信号参数（完整 RX 参数，开局与升级都用它组装 MONITOR_REQ）。
+//   id / template_id        自增主键 / 所属模板
+//   is_enable               条目级启用开关
+//   freq_hz / sf / bw       频点（Hz）/ 扩频因子 / 带宽（4=125K 5=250K 6=500K）
+//   cr                      编码率位图：bit0=CR1 … bit3=CR4（15=4 个 CR 全试；
+//                           单位=固定参数直接监测，多位=任务内逐个 CR 遍历确认）
+//   size                    数据长度（1..255；隐式头模式下即 pkt_len）
+//   iq_reverse              IQ 翻转
+//   crc_enable              CRC 开关
+//   header                  头类型：0=显式 1=隐式
+//   history_type            来源：0=扫描导入 1=重点导入 2=控守导入 -1=手工录入
+//   history_id              来源记录 id（去重/回溯；-1=无来源）
+//   注：升级阀门不在本表，统一在 template_monitor_profile
+QStringLiteral("CREATE TABLE IF NOT EXISTS template_monitor ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "template_id INTEGER NOT NULL,"
+               "is_enable INTEGER NOT NULL DEFAULT 1,"
+               "freq_hz INTEGER NOT NULL DEFAULT 433000000,"
+               "sf INTEGER NOT NULL DEFAULT 8,"
+               "bw INTEGER NOT NULL DEFAULT 4,"
+               "cr INTEGER NOT NULL DEFAULT 15,"
+               "size INTEGER NOT NULL DEFAULT 255,"
+               "iq_reverse INTEGER NOT NULL DEFAULT 0,"
+               "crc_enable INTEGER NOT NULL DEFAULT 0,"
+               "header INTEGER NOT NULL DEFAULT 0,"
+               "history_type INTEGER NOT NULL DEFAULT 0,"
+               "history_id INTEGER NOT NULL DEFAULT -1)"),
+
+// ---- template_guard_profile：控守策略（1:1 模板，宏观层）----
+//   is_auto_collect         是否自动采集（收包后落库）
+//   ac_time / ac_count      自动采集的时间窗（分钟）与采集次数阈值
+//   exec_times              收包轮数（0=无限坚守）
+QStringLiteral("CREATE TABLE IF NOT EXISTS template_guard_profile ("
+               "template_id INTEGER PRIMARY KEY,"
+               "is_auto_collect INTEGER NOT NULL DEFAULT 0,"
+               "ac_time INTEGER NOT NULL DEFAULT 0,"
+               "ac_count INTEGER NOT NULL DEFAULT 0,"
+               "exec_times INTEGER NOT NULL DEFAULT 0)"),
+
+// ---- template_guard：控守条目（N 行/模板）----
+// 一行 = 一个控守目标（完整固定参数，不遍历）；也是"扫描/重点直达控守"时的基底参数。
+//   id / template_id        自增主键 / 所属模板
+//   is_enable               条目级启用开关
+//   freq_hz / sf / bw       固定 RX 参数
+//   cr                      编码率单值 1..4（控守是定点接收，不遍历）
+//   size / iq_reverse / crc_enable / header   同上
+//   history_type / history_id                             来源标记（同重点扫描）
+//   注：自动采集策略不在本表，统一在 template_guard_profile
+QStringLiteral("CREATE TABLE IF NOT EXISTS template_guard ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "template_id INTEGER NOT NULL,"
+               "is_enable INTEGER NOT NULL DEFAULT 1,"
+               "freq_hz INTEGER NOT NULL DEFAULT 433000000,"
+               "sf INTEGER NOT NULL DEFAULT 8,"
+               "bw INTEGER NOT NULL DEFAULT 4,"
+               "cr INTEGER NOT NULL DEFAULT 1,"
+               "size INTEGER NOT NULL DEFAULT 255,"
+               "iq_reverse INTEGER NOT NULL DEFAULT 0,"
+               "crc_enable INTEGER NOT NULL DEFAULT 0,"
+               "header INTEGER NOT NULL DEFAULT 0,"
+               "history_type INTEGER NOT NULL DEFAULT 0,"
+               "history_id INTEGER NOT NULL DEFAULT -1)"),
+    };
+
+    for (const QString &sql : ddl) {
+        if (!q.exec(sql)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// ================= 数据库（loraData.db，5 表） =================
+
+bool DataManager::createDataTables(const QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    const QStringList ddl = {
+// ================= 会话域 =================
+// ---- task_record：会话/任务记录（每次 startTemplate 开会话写一行）----
+// 数据域各表通过 task_id 引用它；template_id 在数据表里冗余一份，便于按模板直接过滤（不做跨表查询）。
+//   id               会话记录自增主键
+//   template_id      本次会话由哪个模板启动（手动/升级会话为 -1）
+//   template_name    模板名快照（模板删除后历史仍可读）
+//   template_type    模板类型快照（0=Scan 1=Primary 2=DMRx）
+//   started_at       会话开始时间戳（ms）
+//   finished_at      会话结束时间戳（0=进行中）
+//   status           会话状态（沿用 TaskState 的 int 值）
+//   summary          会话汇总文本（命中数/结果摘要）
+QStringLiteral("CREATE TABLE IF NOT EXISTS task_record ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "template_id INTEGER NOT NULL DEFAULT -1,"
+               "template_name TEXT NOT NULL DEFAULT '',"
+               "template_type INTEGER NOT NULL DEFAULT 0,"
+               "started_at INTEGER NOT NULL DEFAULT 0,"
+               "finished_at INTEGER NOT NULL DEFAULT 0,"
+               "status INTEGER NOT NULL DEFAULT 0,"
+               "summary TEXT NOT NULL DEFAULT '')"),
+
+// ================= 数据域 =================
+// 三张命中表同构（下位机命中帧 61B 的字段全量落库），差异只有 guard_data 多一列 payload。
+// 关联写入：同一任务内同设备同芯片同频点同 BW 的多次命中归并成一行：
+//   sf      = 位图 OR（bit0=SF6 … bit6=SF12）
+//   hit_count = 累加；first/last_capture_time = 首末捕获时间；rssi/snr/cr/tag 取最新一次
+//   device_id / chip   命中来源设备与芯片（DeviceId = MCU 真实 ID）
+//   freq_hz / bw       命中频点 / 带宽
+//   sf                 覆盖的 SF 集合位图
+//   cr/ldro/crc/header/iq   命中帧自带的 RX 参数（升级链的确认结果）
+//   rssi / snr         信号强度 / 信噪比
+//   tag                命中帧 tag（IRQ 位图）
+//   frame_cnt          下位机累计命中帧数
+//   captured_at        最后捕获时间戳（ms）
+QStringLiteral("CREATE TABLE IF NOT EXISTS scan_data ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "task_id INTEGER NOT NULL DEFAULT -1,"
+               "template_id INTEGER NOT NULL DEFAULT -1,"
+               "device_id INTEGER NOT NULL DEFAULT 0,"
+               "chip INTEGER NOT NULL DEFAULT 0,"
+               "freq_hz INTEGER NOT NULL DEFAULT 0,"
+               "bw INTEGER NOT NULL DEFAULT 0,"
+               "sf INTEGER NOT NULL DEFAULT 0,"
+               "cr INTEGER NOT NULL DEFAULT 0,"
+               "ldro INTEGER NOT NULL DEFAULT 0,"
+               "crc INTEGER NOT NULL DEFAULT 0,"
+               "header INTEGER NOT NULL DEFAULT 0,"
+               "iq INTEGER NOT NULL DEFAULT 0,"
+               "rssi INTEGER NOT NULL DEFAULT 0,"
+               "snr INTEGER NOT NULL DEFAULT 0,"
+               "tag INTEGER NOT NULL DEFAULT 0,"
+               "frame_cnt INTEGER NOT NULL DEFAULT 0,"
+               "first_capture_time INTEGER NOT NULL DEFAULT 0,"
+               "last_capture_time INTEGER NOT NULL DEFAULT 0,"
+               "hit_count INTEGER NOT NULL DEFAULT 1)"),
+
+// ---- primary_monitor_data：重点扫描/重点监测命中（结构与 scan_data 相同）----
+QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_data ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "task_id INTEGER NOT NULL DEFAULT -1,"
+               "template_id INTEGER NOT NULL DEFAULT -1,"
+               "device_id INTEGER NOT NULL DEFAULT 0,"
+               "chip INTEGER NOT NULL DEFAULT 0,"
+               "freq_hz INTEGER NOT NULL DEFAULT 0,"
+               "bw INTEGER NOT NULL DEFAULT 0,"
+               "sf INTEGER NOT NULL DEFAULT 0,"
+               "cr INTEGER NOT NULL DEFAULT 0,"
+               "ldro INTEGER NOT NULL DEFAULT 0,"
+               "crc INTEGER NOT NULL DEFAULT 0,"
+               "header INTEGER NOT NULL DEFAULT 0,"
+               "iq INTEGER NOT NULL DEFAULT 0,"
+               "rssi INTEGER NOT NULL DEFAULT 0,"
+               "snr INTEGER NOT NULL DEFAULT 0,"
+               "tag INTEGER NOT NULL DEFAULT 0,"
+               "frame_cnt INTEGER NOT NULL DEFAULT 0,"
+               "first_capture_time INTEGER NOT NULL DEFAULT 0,"
+               "last_capture_time INTEGER NOT NULL DEFAULT 0,"
+               "hit_count INTEGER NOT NULL DEFAULT 1)"),
+
+// ---- guard_data：控守捕获（结构与 scan_data 相同，多一列 payload 原始载荷）----
+QStringLiteral("CREATE TABLE IF NOT EXISTS guard_data ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "task_id INTEGER NOT NULL DEFAULT -1,"
+               "template_id INTEGER NOT NULL DEFAULT -1,"
+               "device_id INTEGER NOT NULL DEFAULT 0,"
+               "chip INTEGER NOT NULL DEFAULT 0,"
+               "freq_hz INTEGER NOT NULL DEFAULT 0,"
+               "bw INTEGER NOT NULL DEFAULT 0,"
+               "sf INTEGER NOT NULL DEFAULT 0,"
+               "cr INTEGER NOT NULL DEFAULT 0,"
+               "ldro INTEGER NOT NULL DEFAULT 0,"
+               "crc INTEGER NOT NULL DEFAULT 0,"
+               "header INTEGER NOT NULL DEFAULT 0,"
+               "iq INTEGER NOT NULL DEFAULT 0,"
+               "rssi INTEGER NOT NULL DEFAULT 0,"
+               "snr INTEGER NOT NULL DEFAULT 0,"
+               "tag INTEGER NOT NULL DEFAULT 0,"
+               "frame_cnt INTEGER NOT NULL DEFAULT 0,"
+               "first_capture_time INTEGER NOT NULL DEFAULT 0,"
+               "last_capture_time INTEGER NOT NULL DEFAULT 0,"
+               "hit_count INTEGER NOT NULL DEFAULT 1,"
+               "payload BLOB NOT NULL DEFAULT x'')"),
+
+// ---- tx_record：发射记录（TxTask 每次启动写一行）----
+//   id / task_id / template_id    自增主键 / 所属会话 / 所属模板（冗余，免跨表）
+//   device_id / chip              发射目标设备与芯片
+//   freq_hz / sf / bw             发射频点与调制参数
+//   tx_dbm                        发射功率（dBm，负值，默认 -6）
+//   interval_ms                   发射间隔（ms）
+//   payload                       发射载荷（HEX 串）
+//   sent_at                       发出时间戳（ms）
+QStringLiteral("CREATE TABLE IF NOT EXISTS tx_record ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "task_id INTEGER NOT NULL DEFAULT -1,"
+               "template_id INTEGER NOT NULL DEFAULT -1,"
+               "device_id INTEGER NOT NULL DEFAULT 0,"
+               "chip INTEGER NOT NULL DEFAULT 0,"
+               "freq_hz INTEGER NOT NULL DEFAULT 0,"
+               "sf INTEGER NOT NULL DEFAULT 0,"
+               "bw INTEGER NOT NULL DEFAULT 0,"
+               "tx_dbm INTEGER NOT NULL DEFAULT -6,"
+               "interval_ms INTEGER NOT NULL DEFAULT 200,"
+               "payload TEXT NOT NULL DEFAULT '',"
+               "sent_at INTEGER NOT NULL DEFAULT 0)"),
+    };
+
+    for (const QString &sql : ddl) {
+        if (!q.exec(sql)) {
+            return false;
+        }
+    }
+    return true;
+}

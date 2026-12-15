@@ -1,0 +1,469 @@
+#ifndef TEMPLATEMAPPER_H
+#define TEMPLATEMAPPER_H
+
+#include <QList>
+#include <QDateTime>
+#include <QString>
+#include <QStringList>
+#include <QVariant>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+
+#include "templateservice.h"
+
+// TemplateMapper：配置库（loraSystem.db）七张模板表（身份/策略/参数三层）的 SQL 访问层。
+// 无状态短生命期对象：Service 从连接池租借连接后构造，栈上使用；SQL 全部收拢在此。
+// 职责边界：只做 prepare/bind/exec 与行↔结构体映射；
+//          不做业务逻辑、不管事务（事务边界归 TemplateService）、不持 DataManager。
+// 条目保存为"全量替换"：deleteXxx + insertXxx（由 Service 在一个事务内编排）。
+class TemplateMapper
+{
+public:
+    explicit TemplateMapper(const QSqlDatabase &db) : m_db(db) {}
+
+    // ---- 身份行（template_record）----
+    bool insertRecord(const TemplateInfo &info, qint64 &outId)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "INSERT INTO template_record (type, name, is_shortcut, sync_word, created_at, updated_at) "
+            "VALUES (:type, :name, :shortcut, :sw, :created, :updated)"));
+        const qint64 ts = QDateTime::currentMSecsSinceEpoch();   // 落库时间在 Mapper 生成
+        q.bindValue(QStringLiteral(":type"), int(info.type));
+        q.bindValue(QStringLiteral(":name"), info.name);
+        q.bindValue(QStringLiteral(":shortcut"), info.isShortcut ? 1 : 0);
+        q.bindValue(QStringLiteral(":sw"), int(info.syncWord));
+        q.bindValue(QStringLiteral(":created"), ts);
+        q.bindValue(QStringLiteral(":updated"), ts);
+        if (!q.exec())
+            return false;
+        outId = q.lastInsertId().toLongLong();
+        return true;
+    }
+
+    bool updateRecord(const TemplateInfo &info)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "UPDATE template_record SET type=:type, name=:name, is_shortcut=:shortcut, "
+            "sync_word=:sw, updated_at=:updated WHERE id=:id"));
+        q.bindValue(QStringLiteral(":type"), int(info.type));
+        q.bindValue(QStringLiteral(":name"), info.name);
+        q.bindValue(QStringLiteral(":shortcut"), info.isShortcut ? 1 : 0);
+        q.bindValue(QStringLiteral(":sw"), int(info.syncWord));
+        q.bindValue(QStringLiteral(":updated"), QDateTime::currentMSecsSinceEpoch());
+        q.bindValue(QStringLiteral(":id"), info.id);
+        if (!q.exec())
+            return false;
+        return q.numRowsAffected() > 0;   // id 不存在时 exec 成功但 0 行受影响，按失败返回
+    }
+
+    bool selectRecord(qint64 id, TemplateInfo &out)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("SELECT * FROM template_record WHERE id=:id"));
+        q.bindValue(QStringLiteral(":id"), id);
+        if (!q.exec() || !q.next())
+            return false;
+        readIdentity(q, out);
+        return true;
+    }
+
+    // where 为内部白名单常量（QString()/is_shortcut=1 ORDER BY ...），不接受外部输入
+    QList<TemplateInfo> selectAll(const QString &where)
+    {
+        QList<TemplateInfo> out;
+        QSqlQuery q(m_db);
+        const QString sql = QStringLiteral("SELECT * FROM template_record")
+                            + (where.isEmpty() ? QString() : QStringLiteral(" WHERE ") + where);
+        if (q.exec(sql)) {
+            while (q.next()) {
+                TemplateInfo info;
+                readIdentity(q, info);
+                out.append(info);
+            }
+        }
+        return out;
+    }
+
+    bool deleteRecord(qint64 id)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("DELETE FROM template_record WHERE id=:id"));
+        q.bindValue(QStringLiteral(":id"), id);
+        return q.exec();
+    }
+
+    // ---- template_scan_channel（一行 = 一颗芯片）----
+    bool deleteScanChannels(qint64 templateId)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("DELETE FROM template_scan_channel WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        return q.exec();
+    }
+
+    bool insertScanChannels(const QList<TemplateScanChannel> &items)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "INSERT INTO template_scan_channel ("
+            "template_id, device_id, chip, is_enable, freq_start, freq_stop, "
+            "ch_500k_enable, ch_500k_step, ch_500k_sf_bit, "
+            "ch_250k_enable, ch_250k_step, ch_250k_sf_bit, "
+            "ch_125k_enable, ch_125k_step, ch_125k_sf_bit, "
+            "ch_625k_enable, ch_625k_step, ch_625k_sf_bit) "
+            "VALUES ("
+            ":tid, :dev, :chip, :en, :fs, :fe, "
+            ":e5, :t5, :sf5, :e25, :t25, :sf25, :e12, :t12, :sf12, :e62, :t62, :sf62)"));
+        for (const TemplateScanChannel &it : items) {
+            q.bindValue(QStringLiteral(":tid"), it.templateId);
+            q.bindValue(QStringLiteral(":dev"), int(it.deviceId));
+            q.bindValue(QStringLiteral(":chip"), int(it.chip));
+            q.bindValue(QStringLiteral(":en"), it.isEnable ? 1 : 0);
+            q.bindValue(QStringLiteral(":fs"), qint64(it.freqStartHz));
+            q.bindValue(QStringLiteral(":fe"), qint64(it.freqStopHz));
+            q.bindValue(QStringLiteral(":e5"), it.ch500kEnable ? 1 : 0);
+            q.bindValue(QStringLiteral(":t5"), qint64(it.ch500kStep));
+            q.bindValue(QStringLiteral(":sf5"), int(it.ch500kSfBit));
+            q.bindValue(QStringLiteral(":e25"), it.ch250kEnable ? 1 : 0);
+            q.bindValue(QStringLiteral(":t25"), qint64(it.ch250kStep));
+            q.bindValue(QStringLiteral(":sf25"), int(it.ch250kSfBit));
+            q.bindValue(QStringLiteral(":e12"), it.ch125kEnable ? 1 : 0);
+            q.bindValue(QStringLiteral(":t12"), qint64(it.ch125kStep));
+            q.bindValue(QStringLiteral(":sf12"), int(it.ch125kSfBit));
+            q.bindValue(QStringLiteral(":e62"), it.ch625kEnable ? 1 : 0);
+            q.bindValue(QStringLiteral(":t62"), qint64(it.ch625kStep));
+            q.bindValue(QStringLiteral(":sf62"), int(it.ch625kSfBit));
+            if (!q.exec())
+                return false;
+        }
+        return true;
+    }
+
+    QList<TemplateScanChannel> selectScanChannels(qint64 templateId, bool all)
+    {
+        QList<TemplateScanChannel> out;
+        QSqlQuery q(m_db);
+        const QString sql = QStringLiteral(
+            "SELECT * FROM template_scan_channel WHERE template_id=:id")
+            + (all ? QString() : QStringLiteral(" AND is_enable=1"));
+        q.prepare(sql);
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (q.exec()) {
+            while (q.next()) {
+                TemplateScanChannel it;
+                it.id = q.value(QStringLiteral("id")).toLongLong();
+                it.templateId = templateId;
+                it.deviceId = quint8(q.value(QStringLiteral("device_id")).toUInt());
+                it.chip = quint8(q.value(QStringLiteral("chip")).toUInt());
+                it.isEnable = q.value(QStringLiteral("is_enable")).toInt() != 0;
+                it.freqStartHz = q.value(QStringLiteral("freq_start")).toUInt();
+                it.freqStopHz = q.value(QStringLiteral("freq_stop")).toUInt();
+                it.ch500kEnable = q.value(QStringLiteral("ch_500k_enable")).toInt() != 0;
+                it.ch500kStep = q.value(QStringLiteral("ch_500k_step")).toUInt();
+                it.ch500kSfBit = quint16(q.value(QStringLiteral("ch_500k_sf_bit")).toUInt());
+                it.ch250kEnable = q.value(QStringLiteral("ch_250k_enable")).toInt() != 0;
+                it.ch250kStep = q.value(QStringLiteral("ch_250k_step")).toUInt();
+                it.ch250kSfBit = quint16(q.value(QStringLiteral("ch_250k_sf_bit")).toUInt());
+                it.ch125kEnable = q.value(QStringLiteral("ch_125k_enable")).toInt() != 0;
+                it.ch125kStep = q.value(QStringLiteral("ch_125k_step")).toUInt();
+                it.ch125kSfBit = quint16(q.value(QStringLiteral("ch_125k_sf_bit")).toUInt());
+                it.ch625kEnable = q.value(QStringLiteral("ch_625k_enable")).toInt() != 0;
+                it.ch625kStep = q.value(QStringLiteral("ch_625k_step")).toUInt();
+                it.ch625kSfBit = quint16(q.value(QStringLiteral("ch_625k_sf_bit")).toUInt());
+                out.append(it);
+            }
+        }
+        return out;
+    }
+
+    // ---- 扫描策略（template_scan_profile，1:1）----
+    bool upsertScanProfile(const TemplateScanProfile &p)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "INSERT OR REPLACE INTO template_scan_profile ("
+            "template_id, is_coverage_assoc, min_cad_scan_channels, exec_times, "
+            "is_auto_detect, ad_time, ad_count, "
+            "is_auto_guard, ac_time, ac_detect_count, ac_count) "
+            "VALUES (:tid, :cov, :minCad, :exec, :adOn, :adTime, :adCount, "
+            ":acOn, :acTime, :acDetect, :acCount)"));
+        q.bindValue(QStringLiteral(":tid"), p.templateId);
+        q.bindValue(QStringLiteral(":cov"), p.isCoverageAssoc ? 1 : 0);
+        q.bindValue(QStringLiteral(":minCad"), int(p.minCadScanChannels));
+        q.bindValue(QStringLiteral(":exec"), int(p.execTimes));
+        q.bindValue(QStringLiteral(":adOn"), p.isAutoDetect ? 1 : 0);
+        q.bindValue(QStringLiteral(":adTime"), qint64(p.adTimeMin));
+        q.bindValue(QStringLiteral(":adCount"), qint64(p.adCount));
+        q.bindValue(QStringLiteral(":acOn"), p.isAutoGuard ? 1 : 0);
+        q.bindValue(QStringLiteral(":acTime"), qint64(p.acTimeMin));
+        q.bindValue(QStringLiteral(":acDetect"), qint64(p.acDetectCount));
+        q.bindValue(QStringLiteral(":acCount"), qint64(p.acCount));
+        return q.exec();
+    }
+
+    bool selectScanProfile(qint64 templateId, TemplateScanProfile &out)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "SELECT * FROM template_scan_profile WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (!q.exec() || !q.next())
+            return false;
+        out.templateId = templateId;
+        out.isCoverageAssoc = q.value(QStringLiteral("is_coverage_assoc")).toInt() != 0;
+        out.minCadScanChannels = quint8(q.value(QStringLiteral("min_cad_scan_channels")).toUInt());
+        out.execTimes = quint16(q.value(QStringLiteral("exec_times")).toUInt());
+        out.isAutoDetect = q.value(QStringLiteral("is_auto_detect")).toInt() != 0;
+        out.adTimeMin = q.value(QStringLiteral("ad_time")).toUInt();
+        out.adCount = q.value(QStringLiteral("ad_count")).toUInt();
+        out.isAutoGuard = q.value(QStringLiteral("is_auto_guard")).toInt() != 0;
+        out.acTimeMin = q.value(QStringLiteral("ac_time")).toUInt();
+        out.acDetectCount = q.value(QStringLiteral("ac_detect_count")).toUInt();
+        out.acCount = q.value(QStringLiteral("ac_count")).toUInt();
+        return true;
+    }
+
+    bool deleteScanProfile(qint64 templateId)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("DELETE FROM template_scan_profile WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        return q.exec();
+    }
+
+    // ---- template_monitor（重点扫描）----
+    bool deleteMonitorItems(qint64 templateId)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("DELETE FROM template_monitor WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        return q.exec();
+    }
+
+    bool insertMonitorItems(const QList<TemplateMonitorItem> &items)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "INSERT INTO template_monitor ("
+            "template_id, is_enable, freq_hz, sf, bw, cr, size, "
+            "iq_reverse, crc_enable, header, history_type, history_id) "
+            "VALUES ("
+            ":tid, :en, :freq, :sf, :bw, :cr, :size, "
+            ":iq, :crc, :hd, :ht, :hid)"));
+        for (const TemplateMonitorItem &it : items) {
+            q.bindValue(QStringLiteral(":tid"), it.templateId);
+            q.bindValue(QStringLiteral(":en"), it.isEnable ? 1 : 0);
+            q.bindValue(QStringLiteral(":freq"), qint64(it.freqHz));
+            q.bindValue(QStringLiteral(":sf"), int(it.sf));
+            q.bindValue(QStringLiteral(":bw"), int(it.bw));
+            q.bindValue(QStringLiteral(":cr"), int(it.crMask));
+            q.bindValue(QStringLiteral(":size"), int(it.size));
+            q.bindValue(QStringLiteral(":iq"), it.iqReverse ? 1 : 0);
+            q.bindValue(QStringLiteral(":crc"), it.crcEnable ? 1 : 0);
+            q.bindValue(QStringLiteral(":hd"), it.header ? 1 : 0);
+            q.bindValue(QStringLiteral(":ht"), int(it.historyType));
+            q.bindValue(QStringLiteral(":hid"), it.historyId);
+            if (!q.exec())
+                return false;
+        }
+        return true;
+    }
+
+    QList<TemplateMonitorItem> selectMonitorItems(qint64 templateId, bool all)
+    {
+        QList<TemplateMonitorItem> out;
+        QSqlQuery q(m_db);
+        const QString sql = QStringLiteral(
+            "SELECT * FROM template_monitor WHERE template_id=:id")
+            + (all ? QString() : QStringLiteral(" AND is_enable=1"));
+        q.prepare(sql);
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (q.exec()) {
+            while (q.next()) {
+                TemplateMonitorItem it;
+                it.id = q.value(QStringLiteral("id")).toLongLong();
+                it.templateId = templateId;
+                it.isEnable = q.value(QStringLiteral("is_enable")).toInt() != 0;
+                it.freqHz = q.value(QStringLiteral("freq_hz")).toUInt();
+                it.sf = quint8(q.value(QStringLiteral("sf")).toUInt());
+                it.bw = quint8(q.value(QStringLiteral("bw")).toUInt());
+                it.crMask = quint8(q.value(QStringLiteral("cr")).toUInt());
+                it.size = quint16(q.value(QStringLiteral("size")).toUInt());
+                it.iqReverse = q.value(QStringLiteral("iq_reverse")).toInt() != 0;
+                it.crcEnable = q.value(QStringLiteral("crc_enable")).toInt() != 0;
+                it.header = q.value(QStringLiteral("header")).toInt() != 0;
+                it.historyType = qint8(q.value(QStringLiteral("history_type")).toInt());
+                it.historyId = q.value(QStringLiteral("history_id")).toLongLong();
+                out.append(it);
+            }
+        }
+        return out;
+    }
+
+    // ---- 重点扫描策略（template_monitor_profile，1:1）----
+    bool upsertMonitorProfile(const TemplateMonitorProfile &p)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "INSERT OR REPLACE INTO template_monitor_profile ("
+            "template_id, is_auto_guard, ac_time, ac_detect_count, ac_count) "
+            "VALUES (:tid, :on, :acTime, :acDetect, :acCount)"));
+        q.bindValue(QStringLiteral(":tid"), p.templateId);
+        q.bindValue(QStringLiteral(":on"), p.isAutoGuard ? 1 : 0);
+        q.bindValue(QStringLiteral(":acTime"), qint64(p.acTimeMin));
+        q.bindValue(QStringLiteral(":acDetect"), qint64(p.acDetectCount));
+        q.bindValue(QStringLiteral(":acCount"), qint64(p.acCount));
+        return q.exec();
+    }
+
+    bool selectMonitorProfile(qint64 templateId, TemplateMonitorProfile &out)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "SELECT * FROM template_monitor_profile WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (!q.exec() || !q.next())
+            return false;
+        out.templateId = templateId;
+        out.isAutoGuard = q.value(QStringLiteral("is_auto_guard")).toInt() != 0;
+        out.acTimeMin = q.value(QStringLiteral("ac_time")).toUInt();
+        out.acDetectCount = q.value(QStringLiteral("ac_detect_count")).toUInt();
+        out.acCount = q.value(QStringLiteral("ac_count")).toUInt();
+        return true;
+    }
+
+    bool deleteMonitorProfile(qint64 templateId)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("DELETE FROM template_monitor_profile WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        return q.exec();
+    }
+
+    // ---- template_guard（控守）----
+    bool deleteGuardItems(qint64 templateId)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("DELETE FROM template_guard WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        return q.exec();
+    }
+
+    bool insertGuardItems(const QList<TemplateGuardItem> &items)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "INSERT INTO template_guard ("
+            "template_id, is_enable, freq_hz, sf, bw, cr, size, "
+            "iq_reverse, crc_enable, header, history_type, history_id) "
+            "VALUES ("
+            ":tid, :en, :freq, :sf, :bw, :cr, :size, "
+            ":iq, :crc, :hd, :ht, :hid)"));
+        for (const TemplateGuardItem &it : items) {
+            q.bindValue(QStringLiteral(":tid"), it.templateId);
+            q.bindValue(QStringLiteral(":en"), it.isEnable ? 1 : 0);
+            q.bindValue(QStringLiteral(":freq"), qint64(it.freqHz));
+            q.bindValue(QStringLiteral(":sf"), int(it.sf));
+            q.bindValue(QStringLiteral(":bw"), int(it.bw));
+            q.bindValue(QStringLiteral(":cr"), int(it.cr));
+            q.bindValue(QStringLiteral(":size"), int(it.size));
+            q.bindValue(QStringLiteral(":iq"), it.iqReverse ? 1 : 0);
+            q.bindValue(QStringLiteral(":crc"), it.crcEnable ? 1 : 0);
+            q.bindValue(QStringLiteral(":hd"), it.header ? 1 : 0);
+            q.bindValue(QStringLiteral(":ht"), int(it.historyType));
+            q.bindValue(QStringLiteral(":hid"), it.historyId);
+            if (!q.exec())
+                return false;
+        }
+        return true;
+    }
+
+    QList<TemplateGuardItem> selectGuardItems(qint64 templateId, bool all)
+    {
+        QList<TemplateGuardItem> out;
+        QSqlQuery q(m_db);
+        const QString sql = QStringLiteral(
+            "SELECT * FROM template_guard WHERE template_id=:id")
+            + (all ? QString() : QStringLiteral(" AND is_enable=1"));
+        q.prepare(sql);
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (q.exec()) {
+            while (q.next()) {
+                TemplateGuardItem it;
+                it.id = q.value(QStringLiteral("id")).toLongLong();
+                it.templateId = templateId;
+                it.isEnable = q.value(QStringLiteral("is_enable")).toInt() != 0;
+                it.freqHz = q.value(QStringLiteral("freq_hz")).toUInt();
+                it.sf = quint8(q.value(QStringLiteral("sf")).toUInt());
+                it.bw = quint8(q.value(QStringLiteral("bw")).toUInt());
+                it.cr = quint8(q.value(QStringLiteral("cr")).toUInt());
+                it.size = quint16(q.value(QStringLiteral("size")).toUInt());
+                it.iqReverse = q.value(QStringLiteral("iq_reverse")).toInt() != 0;
+                it.crcEnable = q.value(QStringLiteral("crc_enable")).toInt() != 0;
+                it.header = q.value(QStringLiteral("header")).toInt() != 0;
+                it.historyType = qint8(q.value(QStringLiteral("history_type")).toInt());
+                it.historyId = q.value(QStringLiteral("history_id")).toLongLong();
+                out.append(it);
+            }
+        }
+        return out;
+    }
+
+    // ---- 控守策略（template_guard_profile，1:1）----
+    bool upsertGuardProfile(const TemplateGuardProfile &p)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "INSERT OR REPLACE INTO template_guard_profile ("
+            "template_id, is_auto_collect, ac_time, ac_count, exec_times) "
+            "VALUES (:tid, :on, :acTime, :acCount, :exec)"));
+        q.bindValue(QStringLiteral(":tid"), p.templateId);
+        q.bindValue(QStringLiteral(":on"), p.isAutoCollect ? 1 : 0);
+        q.bindValue(QStringLiteral(":acTime"), qint64(p.acTimeMin));
+        q.bindValue(QStringLiteral(":acCount"), qint64(p.acCount));
+        q.bindValue(QStringLiteral(":exec"), int(p.execTimes));
+        return q.exec();
+    }
+
+    bool selectGuardProfile(qint64 templateId, TemplateGuardProfile &out)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "SELECT * FROM template_guard_profile WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (!q.exec() || !q.next())
+            return false;
+        out.templateId = templateId;
+        out.isAutoCollect = q.value(QStringLiteral("is_auto_collect")).toInt() != 0;
+        out.acTimeMin = q.value(QStringLiteral("ac_time")).toUInt();
+        out.acCount = q.value(QStringLiteral("ac_count")).toUInt();
+        out.execTimes = quint16(q.value(QStringLiteral("exec_times")).toUInt());
+        return true;
+    }
+
+    bool deleteGuardProfile(qint64 templateId)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("DELETE FROM template_guard_profile WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        return q.exec();
+    }
+
+private:
+    static void readIdentity(QSqlQuery &q, TemplateInfo &out)
+    {
+        out.id = q.value(QStringLiteral("id")).toLongLong();
+        out.type = TemplateType(q.value(QStringLiteral("type")).toInt());
+        out.name = q.value(QStringLiteral("name")).toString();
+        out.isShortcut = q.value(QStringLiteral("is_shortcut")).toInt() != 0;
+        out.syncWord = quint16(q.value(QStringLiteral("sync_word")).toUInt());
+        out.createdAt = q.value(QStringLiteral("created_at")).toLongLong();
+        out.updatedAt = q.value(QStringLiteral("updated_at")).toLongLong();
+    }
+
+    QSqlDatabase m_db;
+};
+
+#endif // TEMPLATEMAPPER_H

@@ -1,0 +1,277 @@
+#ifndef DBPARAMSOURCE_H
+#define DBPARAMSOURCE_H
+
+#include <QList>
+
+#include "itaskparamsource.h"
+#include "templateservice.h"
+
+// 参数源的唯一实现：全部参数从 db（配置库 loraSystem.db）读。
+// 数据流为"UI 录入 → DB → 启动/升级时从 DB 读"，不存在 UI 侧参数。
+// 短生命期/无状态：所有方法带 templateId；由 DataService / SignalTaskTracker 持有。
+//
+// 芯片来源：
+//   - 扫描条目表自带 (device_id, chip)，故 scanLaunches 直接回填 candidates；
+//   - 重点扫描/控守条目不带芯片，candidates 由调用方（AppService）回填。
+class DbParamSource : public ITaskParamSource
+{
+public:
+    explicit DbParamSource(TemplateService *ts) : m_ts(ts) {}
+
+    // ---- 开局 ----
+    TaskTemplate template(qint64 templateId) override
+    {
+        TaskTemplate t;
+        TemplateInfo info;
+        t.id = -1;
+        if (m_ts && m_ts->loadIdentity(templateId, info)) {
+            t = TemplateService::toTaskTemplate(info);
+        }
+        return t;
+    }
+
+    // 场景 1：is_enable=1 的扫描条目 → 每条目（一行=一颗芯片）一个 ScanLaunch。
+    // 一条 CAD_REQ 可带多个 BW 组：把该行里所有开启的 BW 组都装进去（4 组同时扫）。
+    // 每组带自己的步进（固件按组取）；遍历轮数取自 template_scan_profile。
+    // 固件 lora_bw_t 没有 62.5K，故 62.5K 组跳过（仅存库）。
+    QList<ScanLaunch> scanLaunches(qint64 templateId) override
+    {
+        QList<ScanLaunch> out;
+        if (!m_ts)
+            return out;
+        const TemplateScanProfile prof = m_ts->loadScanProfile(templateId);
+        for (const TemplateScanChannel &it : m_ts->loadScanChannels(templateId, false)) {
+            ScanLaunch launch;
+            launch.req.freqStartHz = it.freqStartHz;
+            launch.req.freqStopHz  = it.freqStopHz;
+            launch.req.execTimes   = prof.execTimes > 0 ? prof.execTimes : 1;
+            launch.req.freqStepHz  = 100000;
+            bool stepTaken = false;
+
+            if (it.ch500kEnable) {
+                ScanBwGroup g;
+                g.bw = 0x06;                    // 500K
+                g.stepHz = stepOrDefault(it.ch500kStep);
+                g.sf = sfBitToList(it.ch500kSfBit);
+                if (!g.sf.isEmpty()) {
+                    launch.req.groups.append(g);
+                    if (!stepTaken) { launch.req.freqStepHz = g.stepHz; stepTaken = true; }
+                }
+            }
+            if (it.ch250kEnable) {
+                ScanBwGroup g;
+                g.bw = 0x05;                    // 250K
+                g.stepHz = stepOrDefault(it.ch250kStep);
+                g.sf = sfBitToList(it.ch250kSfBit);
+                if (!g.sf.isEmpty()) {
+                    launch.req.groups.append(g);
+                    if (!stepTaken) { launch.req.freqStepHz = g.stepHz; stepTaken = true; }
+                }
+            }
+            if (it.ch125kEnable) {
+                ScanBwGroup g;
+                g.bw = 0x04;                    // 125K
+                g.stepHz = stepOrDefault(it.ch125kStep);
+                g.sf = sfBitToList(it.ch125kSfBit);
+                if (!g.sf.isEmpty()) {
+                    launch.req.groups.append(g);
+                    if (!stepTaken) { launch.req.freqStepHz = g.stepHz; stepTaken = true; }
+                }
+            }
+            // 62.5K：固件无对应枚举，忽略
+
+            if (launch.req.groups.isEmpty())
+                continue;                       // 该芯片没有任何可用 BW 组，跳过
+
+            launch.candidates.append(ChipRef{it.deviceId, it.chip});
+            out.append(launch);
+        }
+        return out;
+    }
+
+    // 场景 2：重点扫描条目中 cr 位图含多个 CR → MonitorScanTask（任务内逐个 CR 遍历确认）。
+    QList<RxLaunch> monitorScanLaunches(qint64 templateId) override
+    {
+        QList<RxLaunch> out;
+        if (!m_ts)
+            return out;
+        const quint16 sw = templateSyncWord(templateId);
+        for (const TemplateMonitorItem &it : m_ts->loadMonitorItems(templateId, false)) {
+            if (bitCount(it.crMask) <= 1)
+                continue;   // 单一 CR 的条目走 monitorLaunches（固定参数监测）
+            out.append(itemToLaunch(it, sw));
+        }
+        return out;
+    }
+
+    // 场景 2b：cr 位图只有一位 → MonitorTask（固定参数监测，不遍历）。
+    QList<RxLaunch> monitorLaunches(qint64 templateId) override
+    {
+        QList<RxLaunch> out;
+        if (!m_ts)
+            return out;
+        const quint16 sw = templateSyncWord(templateId);
+        for (const TemplateMonitorItem &it : m_ts->loadMonitorItems(templateId, false)) {
+            if (bitCount(it.crMask) != 1)
+                continue;
+            out.append(itemToLaunch(it, sw));
+        }
+        return out;
+    }
+
+    // 场景 3：is_enable=1 控守条目 → GuardTask（固定完整参数，不遍历）
+    // 收包轮数取自 template_guard_profile（0=无限坚守）；同步字取模板级。
+    QList<RxLaunch> guardLaunches(qint64 templateId) override
+    {
+        QList<RxLaunch> out;
+        if (!m_ts)
+            return out;
+        const TemplateGuardProfile prof = m_ts->loadGuardProfile(templateId);
+        const quint16 sw = templateSyncWord(templateId);
+        for (const TemplateGuardItem &it : m_ts->loadGuardItems(templateId, false)) {
+            out.append(itemToLaunch(it, prof.execTimes, sw));
+        }
+        return out;
+    }
+
+    QList<TxLaunch> txLaunches(qint64 templateId) override { Q_UNUSED(templateId); return {}; }
+
+    // ---- 升级基底 ----
+    // 升级不查条目表：命中帧已带 freq/sf/bw/cr/ldro/crc/header/iq 与 data_len，
+    // 基底只负责补"命中帧没有"的模板级字段（sync_word）与安全默认值，
+    // 其余由调用方 applyHit 用命中值覆盖。
+    // 场景 4：扫描命中 → 重点扫描（疑似信号需要遍历确认）
+    RxTaskRequest monitorScanBase(qint64 templateId) override
+    {
+        RxTaskRequest req;                       // 默认 crMask=0x0F 遍历
+        req.pktLen = 255;                        // 命中未解析出长度时按最大包长收
+        req.crc = 0;                             // 确认阶段关 CRC：兼容对端开/关两种帧
+        req.execTimes = 1;                       // 确认任务跑一轮
+        req.syncWord = templateSyncWord(templateId);
+        return req;
+    }
+
+    // 场景 5：命中确认 → 控守（固定参数，默认无限坚守）
+    RxTaskRequest guardBase(qint64 templateId) override
+    {
+        RxTaskRequest req;
+        req.pktLen = 255;
+        req.execTimes = 0;                       // 0=无限坚守，直到用户停止
+        req.syncWord = templateSyncWord(templateId);
+        return req;
+    }
+
+    // ---- 策略查询（升级链 SignalTaskTracker 用；UI 也可直接取）----
+    TemplateScanProfile scanProfile(qint64 templateId)
+    {
+        return m_ts ? m_ts->loadScanProfile(templateId) : TemplateScanProfile{};
+    }
+    TemplateMonitorProfile monitorProfile(qint64 templateId)
+    {
+        return m_ts ? m_ts->loadMonitorProfile(templateId) : TemplateMonitorProfile{};
+    }
+    TemplateGuardProfile guardProfile(qint64 templateId)
+    {
+        return m_ts ? m_ts->loadGuardProfile(templateId) : TemplateGuardProfile{};
+    }
+
+private:
+    // 步进为 0 时兜底，避免固件按 0 步进死循环
+    static quint32 stepOrDefault(quint32 step) { return step == 0 ? 100000u : step; }
+
+    // SF 位图 → SF 列表（位图定义：bit0=SF6 … bit6=SF12）
+    static QList<quint8> sfBitToList(quint16 sfBit)
+    {
+        QList<quint8> out;
+        for (int n = 0; n < 7; ++n) {
+            if (sfBit & (1u << n))
+                out.append(quint8(n + 6));
+        }
+        return out;
+    }
+
+    static int bitCount(quint8 mask)
+    {
+        int n = 0;
+        for (int i = 0; i < 8; ++i) {
+            if (mask & (1u << i))
+                ++n;
+        }
+        return n;
+    }
+
+    // CR 位图 → 单值 CR（取最低位的 CR 序号 1..4）
+    static quint8 firstCr(quint8 crMask)
+    {
+        for (int i = 0; i < 4; ++i) {
+            if (crMask & (1u << i))
+                return quint8(i + 1);
+        }
+        return 1;
+    }
+
+    static RxTaskRequest itemToRequest(const TemplateMonitorItem &it, quint16 syncWord)
+    {
+        RxTaskRequest req;
+        req.freqHz    = it.freqHz;
+        req.sf        = it.sf;
+        req.bw        = it.bw;
+        req.cr        = firstCr(it.crMask);
+        req.crMask    = it.crMask;             // 任务层按位图逐 CR 遍历（位图单位时为固定参数）
+        req.ldro      = 0;
+        req.crc       = it.crcEnable ? 1 : 0;
+        req.pktLen    = quint8(it.size);
+        req.syncWord  = syncWord;              // 同步字为模板级（条目表不再存）
+        req.header    = it.header ? 1 : 0;    // 0=显式 1=隐式（与固件一致）
+        req.iq        = it.iqReverse ? 1 : 0;
+        req.execTimes = 1;
+        return req;
+    }
+
+    static RxTaskRequest itemToRequest(const TemplateGuardItem &it, quint16 execTimes,
+                                       quint16 syncWord)
+    {
+        RxTaskRequest req;
+        req.freqHz    = it.freqHz;
+        req.sf        = it.sf;
+        req.bw        = it.bw;
+        req.cr        = it.cr;
+        req.ldro      = 0;
+        req.crc       = it.crcEnable ? 1 : 0;
+        req.pktLen    = quint8(it.size);
+        req.syncWord  = syncWord;               // 同步字为模板级
+        req.header    = it.header ? 1 : 0;
+        req.iq        = it.iqReverse ? 1 : 0;
+        req.execTimes = execTimes;      // 0=无限坚守（来自 template_guard_profile）
+        return req;
+    }
+
+    static RxLaunch itemToLaunch(const TemplateMonitorItem &it, quint16 syncWord)
+    {
+        RxLaunch launch;
+        launch.req = itemToRequest(it, syncWord);
+        return launch;   // candidates 由调用方回填
+    }
+
+    static RxLaunch itemToLaunch(const TemplateGuardItem &it, quint16 execTimes,
+                                 quint16 syncWord)
+    {
+        RxLaunch launch;
+        launch.req = itemToRequest(it, execTimes, syncWord);
+        return launch;
+    }
+
+    // 模板级同步字：从身份表取（缺行时退回固件默认 0x3444）
+    quint16 templateSyncWord(qint64 templateId)
+    {
+        TemplateInfo info;
+        if (m_ts && m_ts->loadIdentity(templateId, info)) {
+            return info.syncWord;
+        }
+        return 0x3444;
+    }
+
+    TemplateService *m_ts = nullptr;   // 使用，不拥有
+};
+
+#endif // DBPARAMSOURCE_H

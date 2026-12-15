@@ -6,33 +6,47 @@
 #include "tasktemplate.h"
 
 // 升级组装的公共覆盖规则（供调用方统一使用，实现类不做）：
-// freqHz 恒取命中；sf/bw 命中带（非 0）则覆盖，缺失沿用基底。
-// 调用方（SignalTaskTracker）组装顺序：基底 = source->xxxBase(hit) → applyHit
-// → 拼候选集（原任务 candidates()）→ 提交单个任务。
+// 调用方顺序：base = source->xxxBase(templateId) → applyHit(base, hit) → 提交任务。
+//   - freqHz 恒取命中；sf/bw 命中带（非 0）则覆盖；
+//   - kind=1（RX 成功）时，cr/ldro/crc/header/iq 取命中确认值（这些参数已被真实解调验证）；
+//   - kind=2（CAD 检出但 RX 超时）时保留基底默认，交由遍历任务去确认；
+//   - dataLen>0 时用实际负载长度作为 pktLen。
+// 升级路径不查条目表：命中帧缺的只有 sync_word（模板级）、pktLen（用 dataLen）、execTimes（默认值）。
 inline RxTaskRequest applyHit(RxTaskRequest base, const HitSummary &hit) {
     base.freqHz = hit.freqHz;
     if (hit.sf != 0) base.sf = hit.sf;
     if (hit.bw != 0) base.bw = hit.bw;
+    if (hit.kind == 1) {
+        if (hit.cr != 0) base.cr = hit.cr;
+        base.ldro   = hit.ldro;
+        base.crc    = hit.crc;
+        base.header = hit.header;
+        base.iq     = hit.iq;
+    }
+    if (hit.dataLen != 0) base.pktLen = hit.dataLen;
     return base;
 }
 
-// 任务参数源：扫描 / 重点扫描 / 控守 / 发射全部任务参数的唯一读取口。
-// 两个实现：UiParamSource（页面现场收集）、DbParamSource（P3，按模板读库）。
-// 调用方（AppService / 将来的 SignalTaskTracker）只依赖本接口，切换实现不改调用方。
+// 任务参数源：全部任务参数的唯一读取口。**唯一实现是 DbParamSource（从 db 读）**——
+// 数据流为"UI 录入 → DB → 启动/升级时从 DB 读"，不存在 UI 侧参数（UiParamSource 已删除）。
+// 调用方（DataService::startTemplateById / SignalTaskTracker）只依赖本接口。
 //
-// 五场景数据来源（P2.7 步骤 3 + 2026-12-13 17:5x 修订：升级方法退化为"基底查询"）：
-//  1. 扫描开局     scanLaunches()       UI/DB 都是完整参数 → 原样透传
-//  2. 检测开局     monitorScanLaunches() 命中/模板已确认 freq/sf/bw → CR 遍历由
-//                                         MonitorScanTask 任务内游标完成（上位机逐组合下发）
-//  3. 控守开局     guardLaunches()      参数固定完整 → 原样透传，不循环
-//  4. 扫描→检测升级 monitorScanBase(hit) 返回来源基底；命中覆盖/候选继承/Launch 组装
-//                                         由调用方统一做（applyHit）
-//  5. 检测→控守升级 guardBase(hit)       返回来源基底（监测确认值）；同上，单任务不循环
+// 所有方法带 templateId（实现类无状态，会话上下文由调用方传入）。
+//
+// 场景（Launch 的 candidates 由调用方回填——来源只给参数，目标由调用方给）：
+//  1. 扫描开局     scanLaunches(templateId)            is_enable=1 的扫描条目 → N 个 ScanLaunch
+//  2. 检测开局     monitorScanLaunches(templateId)     cr 位图多位的条目 → N 个 MonitorScanTask（遍历确认）
+//     （monitorLaunches(templateId)                  cr 位图单位条目 → N 个 MonitorTask 固定参数）
+//  3. 控守开局     guardLaunches(templateId)           is_enable=1 条目 → N 个 GuardTask（固定参数，不遍历）
+//  4. 扫描→检测升级 monitorScanBase(templateId)    返回模板级基底（sync_word + 安全默认），不查条目
+//  5. 检测→控守升级 guardBase(templateId)          返回模板级基底（sync_word + 无限坚守），不查条目
+// 说明：命中帧自带 freq/sf/bw/cr/ldro/crc/header/iq 与 data_len，升级参数以 hit 为准；
+//       基底只补命中帧缺失的模板级字段（sync_word），避免"取到无关条目的同步字/长度"。
 //
 // 分工边界：
-//  - 开局方法：模板启动 / 手动下发时由 AppService 调用；
+//  - 开局方法：DataService::startTemplateById → AppService::startTemplate(src, templateId, candidates) 调用；
 //  - 升级基底方法：SignalTaskTracker 判定升级后调用——实现类只提供来源数据，
-//    不做组装（否则 DB 实现要复制一遍组装逻辑）；升级产出恒为单个任务。
+//    不做组装（命中覆盖/候选继承/Launch 构造由调用方统一做）；升级产出恒为单个任务。
 //  - 落库（写方向）不在本接口，走信号 + ITaskRecorder（另列）。
 class ITaskParamSource
 {
@@ -40,19 +54,18 @@ public:
     virtual ~ITaskParamSource() = default;
 
     // ---- 开局 ----
-    // 模板身份：DB 实现从模板表读，UI 实现现场给；查无时 id < 0。
-    virtual TaskTemplate tpl() = 0;
-    // 各类任务的参数装载；返回空列表 = 该类无任务可下。
-    virtual QList<ScanLaunch> scanLaunches() = 0;        // 扫描模板 → ScanTask（盲扫，完整参数）
-    virtual QList<RxLaunch>   monitorScanLaunches() = 0; // 重点检测模板 → MonitorScanTask（CR 遍历）
-    virtual QList<RxLaunch>   guardLaunches() = 0;       // 控守模板 → GuardTask（固定完整参数）
-    virtual QList<TxLaunch>   txLaunches() = 0;          // 发射（扩展）
+    // 模板身份：从 db 读（查无时 id < 0）。
+    virtual TaskTemplate template(qint64 templateId) = 0;
+    // 各类任务的参数装载；返回空列表 = 该类无条目可下。
+    virtual QList<ScanLaunch> scanLaunches(qint64 templateId) = 0;          // is_enable=1 条目
+    virtual QList<RxLaunch>   monitorScanLaunches(qint64 templateId) = 0;   // cr 位图多位（遍历确认）
+    virtual QList<RxLaunch>   monitorLaunches(qint64 templateId) = 0;       // cr 位图单位（固定参数）
+    virtual QList<RxLaunch>   guardLaunches(qint64 templateId) = 0;         // is_enable=1 条目（固定参数）
+    virtual QList<TxLaunch>   txLaunches(qint64 templateId) = 0;            // 发射（扩展）
 
-    // ---- 升级：基底查询（来源差异所在；组装由调用方统一做，见 applyHit）----
-    // hit 作为查询键传入（DB 按 hit 条件查模板参数表；UI 实现忽略直接给默认值）。
-    // 返回基底不含命中覆盖——freq/sf/bw 由调用方 applyHit 统一处理。
-    virtual RxTaskRequest monitorScanBase(const HitSummary &hit) = 0;
-    virtual RxTaskRequest guardBase(const HitSummary &hit) = 0;
+    // ---- 升级：基底查询（只依赖模板级参数，与命中无关；命中覆盖由调用方 applyHit 统一做）----
+    virtual RxTaskRequest monitorScanBase(qint64 templateId) = 0;
+    virtual RxTaskRequest guardBase(qint64 templateId) = 0;
 };
 
 #endif // ITASKPARAMSOURCE_H

@@ -3,12 +3,14 @@
 
 #include <QObject>
 #include <QByteArray>
+#include <QHash>
 
 #include "loracommonstruct.h"
 
 class TcpTransport;
 
-// 协议层：负责组帧、完整拆帧（含 payload 解码），不持有设备/任务状态。
+// 协议层：负责组帧、拆帧（含 TCP 流式拼包）、payload 解码，不持有设备/任务状态。
+// 下位机一帧 = AP_HEADER(8B) + AP_RESULT(3B) + payload，Length 字段=整帧字节数。
 class TcpService : public QObject, public IFrameSender
 {
     Q_OBJECT
@@ -28,12 +30,15 @@ signals:
 
 private slots:
     void onDataReceived(ConnectionId id, const QByteArray &raw);
+    void onClientDisconnected(ConnectionId id);
 
 private:
-    bool parseFrame(const QByteArray &raw, LoraMessage *msg, QByteArray *payload);
+    // 解析一条“完整帧”（长度已按 Length 切好）
+    bool parseFrame(const QByteArray &frame, LoraMessage *msg, QByteArray *payload);
     bool decodePayload(LoraMessage *msg, const QByteArray &payload);
 
     TcpTransport *m_transport = nullptr;   // 使用，不拥有
+    QHash<ConnectionId, QByteArray> m_rxBuf;   // 每连接的收包缓冲（半包/粘包）
 };
 
 #endif // TCPSERVICE_H

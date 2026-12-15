@@ -35,6 +35,8 @@ public:
     bool isRunning() const;
     int  deviceCount() const;
     QList<DeviceSummary> devices() const;
+    // 全部在线设备的全部芯片（device_chip_item 候选过滤的"在线全集"来源）
+    QList<ChipRef> allOnlineChips() const;
 
     bool queryDeviceInfo(DeviceId id,
                          std::function<void(bool ok, int errorCode,
@@ -51,9 +53,11 @@ public:
     // 开局只传一种任务列表，类型由模板决定；升级任务由运行时按命中频点派生。
     bool startTemplate(const TaskTemplate &tpl, const QList<ScanLaunch> &launches);
     bool startTemplate(const TaskTemplate &tpl, const QList<RxLaunch> &launches);
-    // 参数源统一入口：UI/DB 双实现（ITaskParamSource），按模板类型装载对应任务列表。
-    // TaskManager 与页面都不感知来源切换。
-    bool startTemplate(ITaskParamSource *src);
+    // 参数源统一入口（唯一实现 DbParamSource：全部参数从 db 读）。
+    // templateId：当前会话的模板；candidates：目标芯片（调用方给，来源只管参数）。
+    // 按模板类型装载条目（Primary 混合下发：按 cr 位图分流两类任务）。
+    bool startTemplate(ITaskParamSource *src, qint64 templateId,
+                       const QList<ChipRef> &candidates);
 
     // 芯片禁止任务策略：整体设置一批，UI 传入
     // {设备id, 芯片id, 该芯片禁止做的任务类型列表}。

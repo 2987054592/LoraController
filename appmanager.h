@@ -11,6 +11,8 @@ class DeviceManager;
 class TaskManager;
 class AppService;
 class MainWindow;
+class DataManager;
+class DataService;
 
 // 应用组合根：创建/持有所有管理器与主窗口，main 只创建它。
 class AppManager : public QObject
@@ -22,6 +24,10 @@ public:
 
     bool start();
 
+    // 对外两个门面：任务（AppService） / 数据（DataService），外界只拿这两个。
+    AppService *appService() const { return m_appService; }
+    DataService *dataService() const { return m_dataService; }
+
 private:
     void loadStyleSheet();
 
@@ -31,6 +37,8 @@ private:
     DeviceManager *m_deviceManager = nullptr;
     TaskManager *m_taskManager = nullptr;
     AppService *m_appService = nullptr;
+    DataManager *m_dataManager = nullptr;    // 拥有：SQLite 连接池（DataService 编排使用）
+    DataService *m_dataService = nullptr;    // 拥有：数据层业务门面
     std::unique_ptr<MainWindow> m_window;
 };
 

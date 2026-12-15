@@ -245,6 +245,7 @@ void TaskDispatcher::dispatch()
             m_busyChips.remove(busyKey);
             handleSendFailure(taskId, TaskErrSendFailed);
         } else {
+            task->deferTo(0);   // 已真正下发：清掉重试退避，后续多步推进不再被旧时间窗卡住
             task->setState(TaskState::Running);
             task->markStarted(nowMs());
             emit taskDispatched(taskId, static_cast<int>(task->type()));

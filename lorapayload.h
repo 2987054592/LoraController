@@ -17,6 +17,7 @@ typedef struct {
     uint8_t bw;
     uint8_t n_sf;
     uint8_t sf[LORA_DYN_MAX_SF];
+    uint32_t freq_step;     // 本组扫频步进 Hz（0 = 回退到全局 freq_step）
 } lora_scan_bw_group_t;
 
 typedef struct {
@@ -134,10 +135,10 @@ typedef struct {
 
 #pragma pack(pop)
 
-static_assert(sizeof(lora_scan_bw_group_t) == 10,  "scan bw group must be 10B");
-static_assert(sizeof(lora_scan_config_t)  == 63,  "scan config must be 63B");
+static_assert(sizeof(lora_scan_bw_group_t) == 14,  "scan bw group must be 14B");
+static_assert(sizeof(lora_scan_config_t)  == 79,  "scan config must be 79B");
 static_assert(sizeof(lora_ap_cad_cfg_req_t) == 8, "cad cfg must be 8B");
-static_assert(sizeof(lora_ap_cad_req_t)   == 64,  "cad req must be 64B");
+static_assert(sizeof(lora_ap_cad_req_t)   == 80,  "cad req must be 80B");
 static_assert(sizeof(lora_ap_mg_req_t)    == 17,  "mg req must be 17B");
 static_assert(sizeof(lora_ap_stop_req_t)  == 1,   "stop req must be 1B");
 static_assert(sizeof(lora_ap_tx_req_t)    == 48,  "tx req must be 48B");

@@ -15,6 +15,9 @@ SOURCES += \
     appservice.cpp \
     commonoperation.cpp \
     ctable.cpp \
+    datamanager.cpp \
+    datarecords.cpp \
+    dataservice.cpp \
     devicemanager.cpp \
     deviceservice.cpp \
     guardcapturepage.cpp \
@@ -29,6 +32,7 @@ SOURCES += \
     scanpage.cpp \
     taskdispatcher.cpp \
     taskmanager.cpp \
+    templateservice.cpp \
     tcptransport.cpp \
     tcpservice.cpp \
     3rdparty/qcustomplot/qcustomplot.cpp \
@@ -40,13 +44,19 @@ HEADERS += \
     appservice.h \
     commonoperation.h \
     ctable.h \
+    datamanager.h \
+    datarecords.h \
+    dataservice.h \
     devicemanager.h \
     deviceservice.h \
     guardcapturepage.h \
     itaskcommandport.h \
     itaskcontext.h \
     garrisonmanager.h \
+    dbparamsource.h \
     itaskparamsource.h \
+    recordmappers.h \
+    templatemapper.h \
     keymonitorpage.h \
     loracommonstruct.h \
     loradevice.h \
@@ -62,9 +72,9 @@ HEADERS += \
     tasks.h \
     tasktemplate.h \
     tasktypes.h \
+    templateservice.h \
     tcptransport.h \
     tcpservice.h \
-    uiparamsource.h \
     3rdparty/qcustomplot/qcustomplot.h \
     tcpmanager.h
 

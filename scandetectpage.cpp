@@ -4,6 +4,7 @@
 #include "ctable.h"
 #include "lorascanmodel.h"
 #include "appservice.h"
+#include "dataservice.h"
 
 #include <QDebug>
 ScanDetectPage::ScanDetectPage(QWidget *parent)
@@ -44,6 +45,11 @@ lorascanmodel *ScanDetectPage::scanModel() const    { return m_scanModel; }
 void ScanDetectPage::setAppService(AppService *service)
 {
     m_appService = service;
+}
+
+void ScanDetectPage::setDataService(DataService *service)
+{
+    m_dataService = service;
 }
 
 /* 查看设备状态：对全部在线设备逐一发起设备信息查询（每台带独立回调） */

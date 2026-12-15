@@ -13,6 +13,7 @@ class ScanPage;
 QT_END_NAMESPACE
 
 class AppService;
+class DataService;
 
 // 信号检测页（容器）：承载 扫描检测 / 重点检测 / 控守采集 三个页签
 class ScanPage : public QTabWidget
@@ -24,6 +25,7 @@ public:
 
     // 由 MainWindow 注入用例入口，向子页签透传
     void setAppService(AppService *service);
+    void setDataService(DataService *service);
 
     // 扫描检测页签数据透传
     void addScan(const scanStruct &info);

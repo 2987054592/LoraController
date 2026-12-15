@@ -1,0 +1,372 @@
+#include "templateservice.h"
+
+#include "datamanager.h"
+#include "templatemapper.h"
+
+// 模板用例服务（配置库 loraSystem.db）：业务编排（事务边界/全量替换）在 Service，SQL 全部在 TemplateMapper。
+// 条目保存模式：租借连接 → 事务 → deleteXxx + insertXxx（全量替换）→ commit/rollback → 归还。
+// 不跨表查询：本服务只操作 template_* 七张表，不 join、不读数据域。
+
+TemplateService::TemplateService(DataManager *dm, QObject *parent)
+    : QObject(parent)
+    , m_dm(dm)
+{
+}
+
+/* 保存身份。新建时在同一事务内补齐该类型必需的初始数据：
+ *   Scan    → 默认扫描策略 + 一行默认通道（500K/SF6~12/433~434M），保证"建完即可启动"
+ *   Primary → 默认重点扫描策略
+ *   DMRx    → 默认控守策略
+ * 更新已有模板时不动 profile/条目，避免覆盖用户配置。 */
+bool TemplateService::saveIdentity(TemplateInfo &info)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    const bool isNew = (info.id <= 0);
+    if (!isNew) {
+        const bool ok = mapper.updateRecord(info);
+        m_dm->release(db);
+        return ok;
+    }
+    if (!db.transaction()) {
+        m_dm->release(db);
+        return false;
+    }
+    bool ok = mapper.insertRecord(info, info.id);
+    if (ok) {
+        switch (info.type) {
+        case TemplateType::Scan: {
+            TemplateScanProfile sp;
+            sp.templateId = info.id;
+            ok = mapper.upsertScanProfile(sp);
+            if (ok) {
+                TemplateScanChannel ch;      // 默认一行：500K / SF6~12 / 433~434M
+                ch.templateId = info.id;
+                ok = mapper.insertScanChannels(QList<TemplateScanChannel>{ch});
+            }
+            break;
+        }
+        case TemplateType::Primary: {
+            TemplateMonitorProfile mp;
+            mp.templateId = info.id;
+            ok = mapper.upsertMonitorProfile(mp);
+            break;
+        }
+        case TemplateType::DMRx: {
+            TemplateGuardProfile gp;
+            gp.templateId = info.id;
+            ok = mapper.upsertGuardProfile(gp);
+            break;
+        }
+        default:
+            break;
+        }
+    }
+    ok ? db.commit() : db.rollback();
+    if (!ok) {
+        info.id = -1;
+    }
+    m_dm->release(db);
+    return ok;
+}
+
+bool TemplateService::loadIdentity(qint64 id, TemplateInfo &out)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    const bool ok = mapper.selectRecord(id, out);
+    m_dm->release(db);
+    return ok;
+}
+
+QList<TemplateInfo> TemplateService::listAll()
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return {};
+    }
+    TemplateMapper mapper(db);
+    const QList<TemplateInfo> out = mapper.selectAll(QString());
+    m_dm->release(db);
+    return out;
+}
+
+QList<TemplateInfo> TemplateService::listShortcut()
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return {};
+    }
+    TemplateMapper mapper(db);
+    const QList<TemplateInfo> out =
+        mapper.selectAll(QStringLiteral("is_shortcut=1 ORDER BY updated_at DESC"));
+    m_dm->release(db);
+    return out;
+}
+
+bool TemplateService::remove(qint64 id)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    // 未开启外键级联，子表由本服务显式清理（模板域七张表都归本服务）
+    if (!db.transaction()) {
+        m_dm->release(db);
+        return false;
+    }
+    bool ok = mapper.deleteScanChannels(id);
+    if (ok) ok = mapper.deleteMonitorItems(id);
+    if (ok) ok = mapper.deleteGuardItems(id);
+    if (ok) ok = mapper.deleteScanProfile(id);
+    if (ok) ok = mapper.deleteMonitorProfile(id);
+    if (ok) ok = mapper.deleteGuardProfile(id);
+    if (ok) ok = mapper.deleteRecord(id);
+    ok ? db.commit() : db.rollback();
+    m_dm->release(db);
+    return ok;
+}
+
+// ---- 扫描策略（1:1）----
+bool TemplateService::saveScanProfile(const TemplateScanProfile &profile)
+{
+    if (profile.templateId <= 0) {
+        return false;
+    }
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    const bool ok = mapper.upsertScanProfile(profile);
+    m_dm->release(db);
+    return ok;
+}
+
+TemplateScanProfile TemplateService::loadScanProfile(qint64 templateId)
+{
+    TemplateScanProfile out;
+    out.templateId = templateId;
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return out;         // 缺连接/缺行时返回默认值，调用方无需判空
+    }
+    TemplateMapper mapper(db);
+    mapper.selectScanProfile(templateId, out);
+    m_dm->release(db);
+    return out;
+}
+
+// ---- 重点扫描策略（1:1）----
+bool TemplateService::saveMonitorProfile(const TemplateMonitorProfile &profile)
+{
+    if (profile.templateId <= 0) {
+        return false;
+    }
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    const bool ok = mapper.upsertMonitorProfile(profile);
+    m_dm->release(db);
+    return ok;
+}
+
+TemplateMonitorProfile TemplateService::loadMonitorProfile(qint64 templateId)
+{
+    TemplateMonitorProfile out;
+    out.templateId = templateId;
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return out;
+    }
+    TemplateMapper mapper(db);
+    mapper.selectMonitorProfile(templateId, out);
+    m_dm->release(db);
+    return out;
+}
+
+// ---- 控守策略（1:1）----
+bool TemplateService::saveGuardProfile(const TemplateGuardProfile &profile)
+{
+    if (profile.templateId <= 0) {
+        return false;
+    }
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    const bool ok = mapper.upsertGuardProfile(profile);
+    m_dm->release(db);
+    return ok;
+}
+
+TemplateGuardProfile TemplateService::loadGuardProfile(qint64 templateId)
+{
+    TemplateGuardProfile out;
+    out.templateId = templateId;
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return out;
+    }
+    TemplateMapper mapper(db);
+    mapper.selectGuardProfile(templateId, out);
+    m_dm->release(db);
+    return out;
+}
+
+bool TemplateService::saveScanChannels(qint64 templateId,
+                                       const QList<TemplateScanChannel> &items,
+                                       bool clearWhenEmpty)
+{
+    if (items.isEmpty() && !clearWhenEmpty) {
+        return true;    // 未传条目且不要求清空 → 视为"不改动"
+    }
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    if (!db.transaction()) {
+        m_dm->release(db);
+        return false;
+    }
+    // 全量替换：先删旧再批量插入，事务保证原子性
+    bool ok = mapper.deleteScanChannels(templateId);
+    if (ok && !items.isEmpty()) {
+        QList<TemplateScanChannel> withTid = items;
+        for (TemplateScanChannel &it : withTid)
+            it.templateId = templateId;
+        ok = mapper.insertScanChannels(withTid);
+    }
+    ok ? db.commit() : db.rollback();
+    m_dm->release(db);
+    return ok;
+}
+
+QList<TemplateScanChannel> TemplateService::loadScanChannels(qint64 templateId, bool all)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return {};
+    }
+    TemplateMapper mapper(db);
+    const QList<TemplateScanChannel> out = mapper.selectScanChannels(templateId, all);
+    m_dm->release(db);
+    return out;
+}
+
+bool TemplateService::saveMonitorItems(qint64 templateId,
+                                       const QList<TemplateMonitorItem> &items,
+                                       bool clearWhenEmpty)
+{
+    if (items.isEmpty() && !clearWhenEmpty) {
+        return true;
+    }
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    if (!db.transaction()) {
+        m_dm->release(db);
+        return false;
+    }
+    bool ok = mapper.deleteMonitorItems(templateId);
+    if (ok && !items.isEmpty()) {
+        QList<TemplateMonitorItem> withTid = items;
+        for (TemplateMonitorItem &it : withTid)
+            it.templateId = templateId;
+        ok = mapper.insertMonitorItems(withTid);
+    }
+    ok ? db.commit() : db.rollback();
+    m_dm->release(db);
+    return ok;
+}
+
+QList<TemplateMonitorItem> TemplateService::loadMonitorItems(qint64 templateId, bool all)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return {};
+    }
+    TemplateMapper mapper(db);
+    const QList<TemplateMonitorItem> out = mapper.selectMonitorItems(templateId, all);
+    m_dm->release(db);
+    return out;
+}
+
+bool TemplateService::saveGuardItems(qint64 templateId,
+                                     const QList<TemplateGuardItem> &items,
+                                     bool clearWhenEmpty)
+{
+    if (items.isEmpty() && !clearWhenEmpty) {
+        return true;
+    }
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    if (!db.transaction()) {
+        m_dm->release(db);
+        return false;
+    }
+    bool ok = mapper.deleteGuardItems(templateId);
+    if (ok && !items.isEmpty()) {
+        QList<TemplateGuardItem> withTid = items;
+        for (TemplateGuardItem &it : withTid)
+            it.templateId = templateId;
+        ok = mapper.insertGuardItems(withTid);
+    }
+    ok ? db.commit() : db.rollback();
+    m_dm->release(db);
+    return ok;
+}
+
+QList<TemplateGuardItem> TemplateService::loadGuardItems(qint64 templateId, bool all)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return {};
+    }
+    TemplateMapper mapper(db);
+    const QList<TemplateGuardItem> out = mapper.selectGuardItems(templateId, all);
+    m_dm->release(db);
+    return out;
+}
+
+TaskTemplate TemplateService::toTaskTemplate(const TemplateInfo &info)
+{
+    TaskTemplate t;
+    t.id = info.id;
+    t.name = info.name;
+    t.type = info.type;
+    return t;
+}

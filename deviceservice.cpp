@@ -139,6 +139,7 @@ bool DeviceService::startScan(LoraDevice *dev, const ScanRequest &req,
     for (int i = 0; i < groupCnt; ++i) {
         const ScanBwGroup &g = req.groups.at(i);
         wire.cfg.group[i].bw = g.bw;
+        wire.cfg.group[i].freq_step = g.stepHz;   // 每组独立步进；0 = 固件回退全局 freq_step
         const int sfCnt = qMin(g.sf.size(), static_cast<int>(LORA_DYN_MAX_SF));
         wire.cfg.group[i].n_sf = static_cast<quint8>(sfCnt);
         for (int j = 0; j < sfCnt; ++j) {
