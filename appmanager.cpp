@@ -11,6 +11,7 @@
 #include "mainwindow.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QFile>
 
@@ -32,6 +33,50 @@ AppManager::AppManager(QObject *parent)
                    << m_dataManager->sysDbPath() << m_dataManager->dataDbPath();
     }
     m_dataService = new DataService(m_dataManager, m_appService, this);
+
+    // 落库接线：会话生命周期 → task_record；命中上报 → 三张命中表（按会话模板类型路由）。
+    connect(m_appService, &AppService::sessionChanged, this,
+            [this](qint64, bool active) {
+                if (active) {
+                    const qint64 tplId = m_appService->currentTemplateId();
+                    QString tplName;
+                    if (tplId > 0) {
+                        TemplateInfo info;
+                        if (m_dataService->loadTemplate(tplId, info)) {
+                            tplName = info.name;
+                        }
+                    }
+                    m_dataService->recordSession(tplId, tplName,
+                                                 m_appService->currentTemplateType(),
+                                                 QDateTime::currentMSecsSinceEpoch());
+                } else {
+                    m_dataService->finishSession(m_dataService->lastRecordId(),
+                                                 QDateTime::currentMSecsSinceEpoch(),
+                                                 0, QString());
+                }
+            });
+
+    connect(m_appService, &AppService::hitReceived, this,
+            [this](const HitSummary &hit) {
+                const qint64 recordId = m_dataService->lastRecordId();
+                if (recordId <= 0) {
+                    return;   // 会话尚未落库（无 task_record 关联），丢弃
+                }
+                RecordTableType table = RecordTableType::ScanData;
+                switch (m_appService->currentTemplateType()) {
+                case TemplateType::Primary:
+                    table = RecordTableType::MonitorData;
+                    break;
+                case TemplateType::DMRx:
+                    table = RecordTableType::GuardData;
+                    break;
+                default:
+                    table = RecordTableType::ScanData;
+                    break;
+                }
+                m_dataService->recordHit(table, recordId,
+                                         m_appService->currentTemplateId(), hit);
+            });
 }
 
 AppManager::~AppManager() = default;

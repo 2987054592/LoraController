@@ -52,6 +52,9 @@ public:
     // ---- 条目集（全量替换；UI 编辑模板的参数录入端）----
     bool saveScanChannels(qint64 templateId, const QList<TemplateScanChannel> &items,
                           bool clearWhenEmpty = true);
+    // 单颗芯片通道 + 关联 SF 开关，同一事务内一起落库（任一步失败整体回滚）
+    bool saveScanChannel(qint64 templateId, const TemplateScanChannel &channel,
+                         bool coverageAssoc);
     bool saveMonitorItems(qint64 templateId, const QList<TemplateMonitorItem> &items,
                           bool clearWhenEmpty = true);
     bool saveGuardItems(qint64 templateId, const QList<TemplateGuardItem> &items,
@@ -60,12 +63,17 @@ public:
     QList<TemplateMonitorItem> loadMonitorItems(qint64 templateId, bool all);
     QList<TemplateGuardItem> loadGuardItems(qint64 templateId, bool all);
 
-    // 候选芯片：当前在线设备的全部芯片（扫描模板的芯片来自条目表，此接口供重点/控守模板使用）。
-    QList<ChipRef> candidateChips();
+    // 在线芯片全集：当前在线设备的全部芯片（UI 在线表展示用，与模板无关）。
+    QList<ChipRef> onlineChips() const;
+
+    // 候选芯片：由模板类型决定来源，调用方不再传入（避免"空列表"二义）。
+    //   Scan            → 配置库 template_scan_channel（is_enable=1）登记的 (device_id, chip)
+    //   Primary / DMRx  → 当前在线设备的全部芯片（条目表不带芯片）
+    QList<ChipRef> candidateChips(qint64 templateId);
 
     // 装载模板 → DbParamSource 从 db 装载条目 → 统一入口 startTemplate(src, templateId, candidates)。
-    // 返回模板 id（>0 成功；0 模板不存在/装载失败）。
-    qint64 startTemplateById(qint64 templateId, const QList<ChipRef> &candidates);
+    // 候选芯片由本方法按模板类型从 db/在线设备取。返回模板 id（>0 成功；0 模板不存在/无可用芯片）。
+    qint64 startTemplateById(qint64 templateId);
 
     // ---- 会话/命中落库（由组合根接线调用）----
     qint64 recordSession(qint64 templateId, const QString &name,

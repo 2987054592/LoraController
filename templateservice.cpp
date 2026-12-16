@@ -14,10 +14,12 @@ TemplateService::TemplateService(DataManager *dm, QObject *parent)
 }
 
 /* 保存身份。新建时在同一事务内补齐该类型必需的初始数据：
- *   Scan    → 默认扫描策略 + 一行默认通道（500K/SF6~12/433~434M），保证"建完即可启动"
+ *   Scan    → 默认扫描策略
  *   Primary → 默认重点扫描策略
  *   DMRx    → 默认控守策略
- * 更新已有模板时不动 profile/条目，避免覆盖用户配置。 */
+ * 更新已有模板时不动 profile/条目，避免覆盖用户配置。
+ * 扫描通道（一行 = 一颗芯片）不再预置：通道必须绑定真实在线的 (device_id, chip)，
+ * 预置行的默认值 device_id=0/chip=0 不是有效芯片，启动时会被当成目标设备 0。 */
 bool TemplateService::saveIdentity(TemplateInfo &info)
 {
     QSqlDatabase db = m_dm->acquire(DbRole::System);
@@ -43,11 +45,6 @@ bool TemplateService::saveIdentity(TemplateInfo &info)
             TemplateScanProfile sp;
             sp.templateId = info.id;
             ok = mapper.upsertScanProfile(sp);
-            if (ok) {
-                TemplateScanChannel ch;      // 默认一行：500K / SF6~12 / 433~434M
-                ch.templateId = info.id;
-                ok = mapper.insertScanChannels(QList<TemplateScanChannel>{ch});
-            }
             break;
         }
         case TemplateType::Primary: {
@@ -273,9 +270,72 @@ QList<TemplateScanChannel> TemplateService::loadScanChannels(qint64 templateId, 
         return {};
     }
     TemplateMapper mapper(db);
-    const QList<TemplateScanChannel> out = mapper.selectScanChannels(templateId, all);
+    QList<TemplateScanChannel> out;
+    mapper.selectScanChannels(templateId, all, out);
     m_dm->release(db);
     return out;
+}
+
+bool TemplateService::saveScanChannel(qint64 templateId,
+                                      const TemplateScanChannel &channel,
+                                      bool coverageAssoc)
+{
+    if (templateId <= 0) {
+        return false;
+    }
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    if (!db.transaction()) {
+        m_dm->release(db);
+        return false;
+    }
+
+    // 通道表是全量替换（delete + insert），所以事务内先把其余通道读出来。
+    // 读失败必须直接回滚：否则会把"读到的空集"当成真实数据，删掉别的芯片行。
+    QList<TemplateScanChannel> all;
+    if (!mapper.selectScanChannels(templateId, true, all)) {
+        db.rollback();
+        m_dm->release(db);
+        return false;
+    }
+
+    TemplateScanChannel row = channel;
+    row.templateId = templateId;
+    bool replaced = false;
+    for (TemplateScanChannel &item : all) {
+        if (item.deviceId == row.deviceId && item.chip == row.chip) {
+            item = row;         // 同芯片覆盖（is_enable 随 row 带过来，编辑不改启用态）
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        all.append(row);
+    }
+
+    bool ok = mapper.deleteScanChannels(templateId);
+    if (ok && !all.isEmpty()) {
+        ok = mapper.insertScanChannels(all);
+    }
+
+    // 关联 SF 是模板级策略：只改这一个开关，其余字段以库内现有值为准
+    if (ok) {
+        TemplateScanProfile profile;
+        if (!mapper.selectScanProfile(templateId, profile)) {
+            profile = TemplateScanProfile{};   // 老模板缺 profile 行 → 用默认值建行
+        }
+        profile.templateId = templateId;
+        profile.isCoverageAssoc = coverageAssoc;
+        ok = mapper.upsertScanProfile(profile);
+    }
+
+    ok ? db.commit() : db.rollback();
+    m_dm->release(db);
+    return ok;
 }
 
 bool TemplateService::saveMonitorItems(qint64 templateId,

@@ -18,20 +18,31 @@ BaseDialog::BaseDialog(QWidget *parent)
     setModal(true);
 
     // 固定尺寸 = 当前顶层窗口的 80%；无父窗口时退回屏幕可用区域的 80%
-    QWidget *ref = parent ? parent->window() : nullptr;
-    QSize target;
-    if (ref) {
-        target = QSize(qRound(ref->width() * 0.8), qRound(ref->height() * 0.8));
-    } else {
-        const QRect avail = QGuiApplication::primaryScreen()->availableGeometry();
-        target = QSize(qRound(avail.width() * 0.8), qRound(avail.height() * 0.8));
-    }
-    setFixedSize(target);
+    setSizeRatio(0.8);
 
     connect(ui->cancelButton, &QPushButton::clicked,
             this, &BaseDialog::requestClose);
     connect(ui->confirmButton, &QPushButton::clicked,
             this, &BaseDialog::onConfirm);
+}
+
+/* 按父窗口（无父窗口则按屏幕）的给定比例算出固定尺寸并应用 */
+void BaseDialog::setSizeRatio(qreal ratio)
+{
+    QWidget *ref = parentWidget() ? parentWidget()->window() : nullptr;
+    QSize target;
+    if (ref) {
+        target = QSize(qRound(ref->width() * ratio), qRound(ref->height() * ratio));
+    } else {
+        const QRect avail = QGuiApplication::primaryScreen()->availableGeometry();
+        target = QSize(qRound(avail.width() * ratio), qRound(avail.height() * ratio));
+    }
+
+    // 比例再小也留出能放下“标题 + 一行输入 + 两个按钮”的底线尺寸
+    target.setWidth(qMax(target.width(), 360));
+    target.setHeight(qMax(target.height(), 180));
+
+    setFixedSize(target);
 }
 
 BaseDialog::~BaseDialog()
@@ -70,6 +81,16 @@ void BaseDialog::setCancelVisible(bool visible)
 void BaseDialog::setConfirmText(const QString &text)
 {
     ui->confirmButton->setText(text);
+}
+
+void BaseDialog::setTitleVisible(bool visible)
+{
+    ui->titleLabel->setVisible(visible);
+}
+
+void BaseDialog::setFooterVisible(bool visible)
+{
+    ui->footerWidget->setVisible(visible);
 }
 
 void BaseDialog::onConfirm()

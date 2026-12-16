@@ -14,6 +14,7 @@ SOURCES += \
     appmanager.cpp \
     appservice.cpp \
     basedialog.cpp \
+    centeredcheckdelegate.cpp \
     commonoperation.cpp \
     ctable.cpp \
     datamanager.cpp \
@@ -34,7 +35,15 @@ SOURCES += \
     scanpage.cpp \
     taskdispatcher.cpp \
     taskmanager.cpp \
+    templatechanneleditdialog.cpp \
+    templatechannelmodel.cpp \
+    templatecreatedialog.cpp \
+    templateeditdialog.cpp \
+    templatemanagedialog.cpp \
+    templatemodel.cpp \
+    templatescanwidget.cpp \
     templateservice.cpp \
+    toastdialog.cpp \
     tcptransport.cpp \
     tcpservice.cpp \
     3rdparty/qcustomplot/qcustomplot.cpp \
@@ -45,6 +54,7 @@ HEADERS += \
     appmanager.h \
     appservice.h \
     basedialog.h \
+    centeredcheckdelegate.h \
     commonoperation.h \
     ctable.h \
     datamanager.h \
@@ -76,7 +86,15 @@ HEADERS += \
     tasks.h \
     tasktemplate.h \
     tasktypes.h \
+    templatechanneleditdialog.h \
+    templatechannelmodel.h \
+    templatecreatedialog.h \
+    templateeditdialog.h \
+    templatemanagedialog.h \
+    templatemodel.h \
+    templatescanwidget.h \
     templateservice.h \
+    toastdialog.h \
     tcptransport.h \
     tcpservice.h \
     3rdparty/qcustomplot/qcustomplot.h \
@@ -91,7 +109,12 @@ FORMS += \
     navwidget.ui \
     pagehelper.ui \
     scandetectpage.ui \
-    scanpage.ui
+    scanpage.ui \
+    templatechanneleditdialog.ui \
+    templatecreatedialog.ui \
+    templateeditdialog.ui \
+    templatemanagedialog.ui \
+    templatescanwidget.ui
 
 RESOURCES += \
     style.qrc

@@ -6,6 +6,7 @@ class commonoperation
 public:
     enum Action {
         None,
+        Start,  // 启动
         Detail, // 详情
         Edit,   // 编辑
         Delete, // 删除

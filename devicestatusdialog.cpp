@@ -9,7 +9,7 @@
 namespace {
 
 // ======== 临时测试数据：无实机时用于预览分组布局，接实机时改为 false ========
-constexpr bool kUseMockData = true;
+constexpr bool kUseMockData = false;
 
 QList<DeviceSummary> mockDevices()
 {

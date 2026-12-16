@@ -129,6 +129,8 @@ struct HitSummary {
     quint8 iq = 0;
     qint16 rssi = 0;
     qint8 snr = 0;
+    // 电平（dBm）：直接取下位机上报的 RSSI，不做换算。
+    qint16 level = 0;
     quint16 tag = 0;
     quint32 lastSeenMs = 0;
     quint8 frameCnt = 0;

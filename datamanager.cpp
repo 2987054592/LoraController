@@ -5,7 +5,7 @@
 #include <QDir>
 #include <QSqlError>
 #include <QSqlQuery>
-
+#include <QVariant>
 DataManager::DataManager(QObject *parent)
     : QObject(parent)
 {
@@ -284,6 +284,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS task_record ("
 //   sf                 覆盖的 SF 集合位图
 //   cr/ldro/crc/header/iq   命中帧自带的 RX 参数（升级链的确认结果）
 //   rssi / snr         信号强度 / 信噪比
+//   level              电平（dBm）：直接取下位机上报的 RSSI
 //   tag                命中帧 tag（IRQ 位图）
 //   frame_cnt          下位机累计命中帧数
 //   captured_at        最后捕获时间戳（ms）
@@ -303,6 +304,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS scan_data ("
                "iq INTEGER NOT NULL DEFAULT 0,"
                "rssi INTEGER NOT NULL DEFAULT 0,"
                "snr INTEGER NOT NULL DEFAULT 0,"
+               "level INTEGER NOT NULL DEFAULT 0,"
                "tag INTEGER NOT NULL DEFAULT 0,"
                "frame_cnt INTEGER NOT NULL DEFAULT 0,"
                "first_capture_time INTEGER NOT NULL DEFAULT 0,"
@@ -326,6 +328,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_data ("
                "iq INTEGER NOT NULL DEFAULT 0,"
                "rssi INTEGER NOT NULL DEFAULT 0,"
                "snr INTEGER NOT NULL DEFAULT 0,"
+               "level INTEGER NOT NULL DEFAULT 0,"
                "tag INTEGER NOT NULL DEFAULT 0,"
                "frame_cnt INTEGER NOT NULL DEFAULT 0,"
                "first_capture_time INTEGER NOT NULL DEFAULT 0,"
@@ -349,6 +352,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS guard_data ("
                "iq INTEGER NOT NULL DEFAULT 0,"
                "rssi INTEGER NOT NULL DEFAULT 0,"
                "snr INTEGER NOT NULL DEFAULT 0,"
+               "level INTEGER NOT NULL DEFAULT 0,"
                "tag INTEGER NOT NULL DEFAULT 0,"
                "frame_cnt INTEGER NOT NULL DEFAULT 0,"
                "first_capture_time INTEGER NOT NULL DEFAULT 0,"

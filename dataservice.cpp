@@ -6,6 +6,7 @@
 #include "appservice.h"
 
 #include <QDateTime>
+#include <QSet>
 #include <QSqlDatabase>
 
 DataService::DataService(DataManager *dm, AppService *apps, QObject *parent)
@@ -87,6 +88,12 @@ bool DataService::saveScanChannels(qint64 templateId, const QList<TemplateScanCh
     return m_templateService->saveScanChannels(templateId, items, clearWhenEmpty);
 }
 
+bool DataService::saveScanChannel(qint64 templateId, const TemplateScanChannel &channel,
+                                  bool coverageAssoc)
+{
+    return m_templateService->saveScanChannel(templateId, channel, coverageAssoc);
+}
+
 bool DataService::saveMonitorItems(qint64 templateId, const QList<TemplateMonitorItem> &items,
                                    bool clearWhenEmpty)
 {
@@ -116,26 +123,47 @@ QList<TemplateGuardItem> DataService::loadGuardItems(qint64 templateId, bool all
 
 // ---- 候选芯片 ----
 
-QList<ChipRef> DataService::candidateChips()
+QList<ChipRef> DataService::onlineChips() const
 {
-    // 重点/控守模板的条目表不带芯片，候选取"当前在线设备的全部芯片"；
-    // 扫描模板的芯片来自 template_scan_channel（DbParamSource 直接回填），此处不参与。
-    if (!m_apps)
-        return {};
-    return m_apps->allOnlineChips();
+    return m_apps ? m_apps->allOnlineChips() : QList<ChipRef>();
+}
+
+QList<ChipRef> DataService::candidateChips(qint64 templateId)
+{
+    QList<ChipRef> out;
+    TemplateInfo info;
+    if (!m_templateService->loadIdentity(templateId, info)) {
+        return out;   // 模板不存在
+    }
+    if (info.type != TemplateType::Scan) {
+        // 重点/控守条目表不带芯片，候选取"当前在线设备的全部芯片"。
+        return onlineChips();
+    }
+    // 扫描模板：芯片登记在 template_scan_channel（一行 = 一颗芯片），只取 is_enable=1。
+    QSet<quint64> seen;
+    const QList<TemplateScanChannel> rows = m_templateService->loadScanChannels(templateId, false);
+    for (const TemplateScanChannel &it : rows) {
+        const ChipRef ref{it.deviceId, it.chip};
+        const quint64 key = chipKey(ref);
+        if (seen.contains(key)) {
+            continue;   // 同芯片多行去重，一颗芯片只算一个候选
+        }
+        seen.insert(key);
+        out.append(ref);
+    }
+    return out;
 }
 
 // ---- 模板启动 ----
 
-qint64 DataService::startTemplateById(qint64 templateId, const QList<ChipRef> &candidates)
+qint64 DataService::startTemplateById(qint64 templateId)
 {
     if (!m_apps) {
         return 0;
     }
-    // 调用方传入的候选优先；未传则用在线芯片全集补齐（扫描模板仍以条目表里的芯片为准）。
-    const QList<ChipRef> chips = candidates.isEmpty() ? candidateChips() : candidates;
+    const QList<ChipRef> chips = candidateChips(templateId);
     if (chips.isEmpty()) {
-        return 0;   // 无可用候选（设备全离线）
+        return 0;   // 无可用候选（扫描模板未登记芯片 / 设备全离线）
     }
     const bool ok = m_apps->startTemplate(m_dbSource, templateId, chips);
     return ok ? templateId : 0;

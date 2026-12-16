@@ -30,6 +30,11 @@ protected:
     // 只读弹窗（如状态展示）可隐藏“取消”，只留一个关闭按钮
     void setCancelVisible(bool visible);
     void setConfirmText(const QString &text);
+    // 内容区自带标题 / 底部按钮时，可隐藏外壳的标题与整个按钮区
+    void setTitleVisible(bool visible);
+    void setFooterVisible(bool visible);
+    // 调整弹窗尺寸占父窗口的比例（默认 0.8）；轻量表单弹窗可用 0.4 之类的小尺寸
+    void setSizeRatio(qreal ratio);
 
     // 返回 false 时保持弹窗打开（子类可在此提示“有未保存修改”）
     virtual bool canClose() const;

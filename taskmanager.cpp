@@ -339,6 +339,11 @@ qint64 TaskManager::currentTemplateId() const
     return m_session.active ? m_session.templateId : -1;
 }
 
+TemplateType TaskManager::currentTemplateType() const
+{
+    return m_session.templateType;
+}
+
 bool TaskManager::cancelTask(qint64 taskId)
 {
     AbstractTask *task = taskById(taskId);

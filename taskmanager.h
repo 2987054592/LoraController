@@ -66,6 +66,8 @@ public:
     bool sessionActive() const { return m_session.active; }
     qint64 sessionId() const { return m_session.id; }
     qint64 currentTemplateId() const;
+    // 当前会话的模板类型：命中落库时按类型选记录表
+    TemplateType currentTemplateType() const;
     qint64 runningTaskId(DeviceId deviceId, quint8 chip) const;
 
     // 弹性芯片查询：升级链派生重点任务时的候选来源（SignalTaskTracker 用）。

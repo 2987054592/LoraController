@@ -141,41 +141,42 @@ public:
         return true;
     }
 
-    QList<TemplateScanChannel> selectScanChannels(qint64 templateId, bool all)
+    // 读通道行；返回 false 表示查询本身失败（与"查到了 0 行"区分开，
+    // 调用方在事务内做全量替换时必须先确认读成功，否则会误删其余通道）。
+    bool selectScanChannels(qint64 templateId, bool all, QList<TemplateScanChannel> &out)
     {
-        QList<TemplateScanChannel> out;
         QSqlQuery q(m_db);
         const QString sql = QStringLiteral(
             "SELECT * FROM template_scan_channel WHERE template_id=:id")
             + (all ? QString() : QStringLiteral(" AND is_enable=1"));
         q.prepare(sql);
         q.bindValue(QStringLiteral(":id"), templateId);
-        if (q.exec()) {
-            while (q.next()) {
-                TemplateScanChannel it;
-                it.id = q.value(QStringLiteral("id")).toLongLong();
-                it.templateId = templateId;
-                it.deviceId = quint8(q.value(QStringLiteral("device_id")).toUInt());
-                it.chip = quint8(q.value(QStringLiteral("chip")).toUInt());
-                it.isEnable = q.value(QStringLiteral("is_enable")).toInt() != 0;
-                it.freqStartHz = q.value(QStringLiteral("freq_start")).toUInt();
-                it.freqStopHz = q.value(QStringLiteral("freq_stop")).toUInt();
-                it.ch500kEnable = q.value(QStringLiteral("ch_500k_enable")).toInt() != 0;
-                it.ch500kStep = q.value(QStringLiteral("ch_500k_step")).toUInt();
-                it.ch500kSfBit = quint16(q.value(QStringLiteral("ch_500k_sf_bit")).toUInt());
-                it.ch250kEnable = q.value(QStringLiteral("ch_250k_enable")).toInt() != 0;
-                it.ch250kStep = q.value(QStringLiteral("ch_250k_step")).toUInt();
-                it.ch250kSfBit = quint16(q.value(QStringLiteral("ch_250k_sf_bit")).toUInt());
-                it.ch125kEnable = q.value(QStringLiteral("ch_125k_enable")).toInt() != 0;
-                it.ch125kStep = q.value(QStringLiteral("ch_125k_step")).toUInt();
-                it.ch125kSfBit = quint16(q.value(QStringLiteral("ch_125k_sf_bit")).toUInt());
-                it.ch625kEnable = q.value(QStringLiteral("ch_625k_enable")).toInt() != 0;
-                it.ch625kStep = q.value(QStringLiteral("ch_625k_step")).toUInt();
-                it.ch625kSfBit = quint16(q.value(QStringLiteral("ch_625k_sf_bit")).toUInt());
-                out.append(it);
-            }
+        if (!q.exec())
+            return false;
+        while (q.next()) {
+            TemplateScanChannel it;
+            it.id = q.value(QStringLiteral("id")).toLongLong();
+            it.templateId = templateId;
+            it.deviceId = quint8(q.value(QStringLiteral("device_id")).toUInt());
+            it.chip = quint8(q.value(QStringLiteral("chip")).toUInt());
+            it.isEnable = q.value(QStringLiteral("is_enable")).toInt() != 0;
+            it.freqStartHz = q.value(QStringLiteral("freq_start")).toUInt();
+            it.freqStopHz = q.value(QStringLiteral("freq_stop")).toUInt();
+            it.ch500kEnable = q.value(QStringLiteral("ch_500k_enable")).toInt() != 0;
+            it.ch500kStep = q.value(QStringLiteral("ch_500k_step")).toUInt();
+            it.ch500kSfBit = quint16(q.value(QStringLiteral("ch_500k_sf_bit")).toUInt());
+            it.ch250kEnable = q.value(QStringLiteral("ch_250k_enable")).toInt() != 0;
+            it.ch250kStep = q.value(QStringLiteral("ch_250k_step")).toUInt();
+            it.ch250kSfBit = quint16(q.value(QStringLiteral("ch_250k_sf_bit")).toUInt());
+            it.ch125kEnable = q.value(QStringLiteral("ch_125k_enable")).toInt() != 0;
+            it.ch125kStep = q.value(QStringLiteral("ch_125k_step")).toUInt();
+            it.ch125kSfBit = quint16(q.value(QStringLiteral("ch_125k_sf_bit")).toUInt());
+            it.ch625kEnable = q.value(QStringLiteral("ch_625k_enable")).toInt() != 0;
+            it.ch625kStep = q.value(QStringLiteral("ch_625k_step")).toUInt();
+            it.ch625kSfBit = quint16(q.value(QStringLiteral("ch_625k_sf_bit")).toUInt());
+            out.append(it);
         }
-        return out;
+        return true;
     }
 
     // ---- 扫描策略（template_scan_profile，1:1）----

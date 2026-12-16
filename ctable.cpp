@@ -25,6 +25,13 @@ CTable::CTable(QWidget *parent) :
 void CTable::setOperations(const QList<commonoperation> &operations, int operationColumn) {
     m_operations = operations;
     m_operationColumn = operationColumn;
+
+    // 操作列换了位置时，若排序箭头还停在它上面，一并撤掉（操作列永远不带排序态）
+    if (m_sortColumn == m_operationColumn) {
+        m_sortColumn = -1;
+        horizontalHeader()->setSortIndicatorShown(false);
+    }
+
     rebuildOperationCells();
 }
 
@@ -89,8 +96,9 @@ void CTable::rebuildOperationCells()
 
 void CTable::onHeaderClicked(int logicalIndex)
 {
-    if (logicalIndex == m_operationColumn)
-        return;   // 操作列不参与排序
+    // 操作列不参与排序；logicalIndex < 0 是表头空白区，同样忽略
+    if (logicalIndex < 0 || logicalIndex == m_operationColumn)
+        return;
 
     Qt::SortOrder order;
     if (logicalIndex == m_sortColumn) {
@@ -111,27 +119,4 @@ void CTable::onHeaderClicked(int logicalIndex)
 
     if (QAbstractItemModel *m = model())
         m->sort(logicalIndex, order);
-}
-
-bool CTable::eventFilter(QObject *watched, QEvent *event)
-{
-    if (watched == horizontalHeader()) {
-        // 落在操作列区域的鼠标事件统统吃掉：按下/释放/移动/双击/悬停
-        if (event->type() == QEvent::MouseButtonPress
-                || event->type() == QEvent::MouseButtonRelease
-                || event->type() == QEvent::MouseButtonDblClick
-                || event->type() == QEvent::MouseMove
-                || event->type() == QEvent::HoverEnter
-                || event->type() == QEvent::HoverMove
-                || event->type() == QEvent::HoverLeave) {
-            const QPoint pos = event->type() == QEvent::HoverEnter
-                    || event->type() == QEvent::HoverMove
-                    || event->type() == QEvent::HoverLeave
-                        ? static_cast<QHoverEvent *>(event)->pos()
-                        : static_cast<QMouseEvent *>(event)->pos();
-            if (horizontalHeader()->logicalIndexAt(pos) == m_operationColumn)
-                return true;   // 操作列不可点击
-        }
-    }
-    return QTableView::eventFilter(watched, event);
 }

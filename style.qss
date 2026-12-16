@@ -69,6 +69,11 @@ QTabWidget QPushButton {
     font-weight: bold;
 }
 
+/* 扫描检测页"快速启动"按钮：与同区域大按钮字号保持一致 */
+#QuickTemplateButton {
+    font-size: 14pt;
+}
+
 /* 弹窗底部按钮：独立 objectName，不受全局 QToolButton 规则影响 */
 #BaseDialog QPushButton#cancelButton,
 #BaseDialog QPushButton#confirmButton {

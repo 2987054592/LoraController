@@ -144,6 +144,13 @@ public:
                           bool clearWhenEmpty = true);
     QList<TemplateScanChannel> loadScanChannels(qint64 templateId, bool all);
 
+    // 单颗芯片通道参数 + 关联 SF 开关：一个连接、一个事务内完成
+    // "读现有行 → 合并本芯片 → 全量替换写回 → 更新策略 isCoverageAssoc"，
+    // 任一步失败整体回滚，避免"通道已写入、策略没写成"的半截状态。
+    // 其余策略字段以库内现有值为准（事务内读取），缺行时用默认值建行。
+    bool saveScanChannel(qint64 templateId, const TemplateScanChannel &channel,
+                         bool coverageAssoc);
+
     // ---- 重点扫描策略（1:1）----
     bool saveMonitorProfile(const TemplateMonitorProfile &profile);
     TemplateMonitorProfile loadMonitorProfile(qint64 templateId);

@@ -41,6 +41,11 @@ public:
     void sort(int column, Qt::SortOrder order) override;
 
     void addScan(const scanStruct &info);
+    // 上报驱动入口：同一（频率, SF）已有行就就地合并（刷新电平/最后捕获/次数），
+    // 没有才新增一行。扫描是持续上报的，直接 append 会让同一频点刷出大量重复行。
+    void applyScan(const scanStruct &info);
+    // 清空整表：每次启动新扫描前调用，保证"首次捕获"是新会话的时间
+    void clearScans();
     void removeScanAt(int row);
     int scanCount() const;
     std::optional<scanStruct> scanAt(int row) const;

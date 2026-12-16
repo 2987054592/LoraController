@@ -43,6 +43,7 @@ inline void bindHit(QSqlQuery &q, const HitSummary &hit)
     q.bindValue(QStringLiteral(":iq"),   int(hit.iq));
     q.bindValue(QStringLiteral(":rssi"), int(hit.rssi));
     q.bindValue(QStringLiteral(":snr"),  int(hit.snr));
+    q.bindValue(QStringLiteral(":level"), int(hit.level));
     q.bindValue(QStringLiteral(":tag"),  int(hit.tag));
     q.bindValue(QStringLiteral(":fc"),   int(hit.frameCnt));
 }
@@ -89,6 +90,7 @@ inline QList<HitSummary> readHits(QSqlQuery &q)
         h.iq      = quint8(q.value(QStringLiteral("iq")).toUInt());
         h.rssi    = qint16(q.value(QStringLiteral("rssi")).toInt());
         h.snr     = qint8(q.value(QStringLiteral("snr")).toInt());
+        h.level   = qint16(q.value(QStringLiteral("level")).toInt());
         h.tag     = quint16(q.value(QStringLiteral("tag")).toUInt());
         h.frameCnt = quint8(q.value(QStringLiteral("frame_cnt")).toUInt());
         h.lastSeenMs = quint32(q.value(QStringLiteral("last_capture_time")).toULongLong());
@@ -153,7 +155,7 @@ public:
             // 关联写入：同频同 BW 的重复命中 → 合并 SF 位图 + 累加次数 + 刷新末次时间
             q.prepare(QStringLiteral(
                 "UPDATE scan_data SET sf=sf|:sf, cr=:cr, ldro=:ldro, crc=:crc, header=:hd, iq=:iq, "
-                "rssi=:rssi, snr=:snr, tag=:tag, frame_cnt=:fc, "
+                "rssi=:rssi, snr=:snr, level=:level, tag=:tag, frame_cnt=:fc, "
                 "last_capture_time=:cap, hit_count=hit_count+1 WHERE id=:id"));
             recorddetail::bindHit(q, hit);
             q.bindValue(QStringLiteral(":cap"), capturedAtMs);
@@ -162,10 +164,10 @@ public:
         }
         q.prepare(QStringLiteral(
             "INSERT INTO scan_data (task_id, template_id, device_id, chip, freq_hz, bw, sf, "
-            "cr, ldro, crc, header, iq, rssi, snr, tag, frame_cnt, "
+            "cr, ldro, crc, header, iq, rssi, snr, level, tag, frame_cnt, "
             "first_capture_time, last_capture_time, hit_count) "
             "VALUES (:task, :tpl, :dev, :chip, :freq, :bw, :sf, "
-            ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :tag, :fc, :cap, :cap, 1)"));
+            ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :level, :tag, :fc, :cap, :cap, 1)"));
         q.bindValue(QStringLiteral(":task"), taskId);
         q.bindValue(QStringLiteral(":tpl"),  templateId);
         recorddetail::bindHit(q, hit);
@@ -178,7 +180,7 @@ public:
         QSqlQuery q(m_db);
         q.prepare(QStringLiteral(
             "SELECT device_id, chip, freq_hz, bw, sf, cr, ldro, crc, header, iq, "
-            "rssi, snr, tag, frame_cnt, last_capture_time FROM scan_data WHERE task_id=:task"));
+            "rssi, snr, level, tag, frame_cnt, last_capture_time FROM scan_data WHERE task_id=:task"));
         q.bindValue(QStringLiteral(":task"), taskId);
         if (!q.exec())
             return {};
@@ -204,7 +206,7 @@ public:
         if (rowId > 0) {
             q.prepare(QStringLiteral(
                 "UPDATE primary_monitor_data SET sf=sf|:sf, cr=:cr, ldro=:ldro, crc=:crc, "
-                "header=:hd, iq=:iq, rssi=:rssi, snr=:snr, tag=:tag, frame_cnt=:fc, "
+                "header=:hd, iq=:iq, rssi=:rssi, snr=:snr, level=:level, tag=:tag, frame_cnt=:fc, "
                 "last_capture_time=:cap, hit_count=hit_count+1 WHERE id=:id"));
             recorddetail::bindHit(q, hit);
             q.bindValue(QStringLiteral(":cap"), capturedAtMs);
@@ -213,10 +215,10 @@ public:
         }
         q.prepare(QStringLiteral(
             "INSERT INTO primary_monitor_data (task_id, template_id, device_id, chip, freq_hz, bw, sf, "
-            "cr, ldro, crc, header, iq, rssi, snr, tag, frame_cnt, "
+            "cr, ldro, crc, header, iq, rssi, snr, level, tag, frame_cnt, "
             "first_capture_time, last_capture_time, hit_count) "
             "VALUES (:task, :tpl, :dev, :chip, :freq, :bw, :sf, "
-            ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :tag, :fc, :cap, :cap, 1)"));
+            ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :level, :tag, :fc, :cap, :cap, 1)"));
         q.bindValue(QStringLiteral(":task"), taskId);
         q.bindValue(QStringLiteral(":tpl"),  templateId);
         recorddetail::bindHit(q, hit);
@@ -229,7 +231,7 @@ public:
         QSqlQuery q(m_db);
         q.prepare(QStringLiteral(
             "SELECT device_id, chip, freq_hz, bw, sf, cr, ldro, crc, header, iq, "
-            "rssi, snr, tag, frame_cnt, last_capture_time "
+            "rssi, snr, level, tag, frame_cnt, last_capture_time "
             "FROM primary_monitor_data WHERE task_id=:task"));
         q.bindValue(QStringLiteral(":task"), taskId);
         if (!q.exec())
@@ -256,7 +258,7 @@ public:
         if (rowId > 0) {
             q.prepare(QStringLiteral(
                 "UPDATE guard_data SET sf=sf|:sf, cr=:cr, ldro=:ldro, crc=:crc, header=:hd, iq=:iq, "
-                "rssi=:rssi, snr=:snr, tag=:tag, frame_cnt=:fc, payload=:pay, "
+                "rssi=:rssi, snr=:snr, level=:level, tag=:tag, frame_cnt=:fc, payload=:pay, "
                 "last_capture_time=:cap, hit_count=hit_count+1 WHERE id=:id"));
             recorddetail::bindHit(q, hit);
             q.bindValue(QStringLiteral(":pay"), payload);
@@ -266,10 +268,10 @@ public:
         }
         q.prepare(QStringLiteral(
             "INSERT INTO guard_data (task_id, template_id, device_id, chip, freq_hz, bw, sf, "
-            "cr, ldro, crc, header, iq, rssi, snr, tag, frame_cnt, payload, "
+            "cr, ldro, crc, header, iq, rssi, snr, level, tag, frame_cnt, payload, "
             "first_capture_time, last_capture_time, hit_count) "
             "VALUES (:task, :tpl, :dev, :chip, :freq, :bw, :sf, "
-            ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :tag, :fc, :pay, :cap, :cap, 1)"));
+            ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :level, :tag, :fc, :pay, :cap, :cap, 1)"));
         q.bindValue(QStringLiteral(":task"), taskId);
         q.bindValue(QStringLiteral(":tpl"),  templateId);
         recorddetail::bindHit(q, hit);
@@ -283,7 +285,7 @@ public:
         QSqlQuery q(m_db);
         q.prepare(QStringLiteral(
             "SELECT device_id, chip, freq_hz, bw, sf, cr, ldro, crc, header, iq, "
-            "rssi, snr, tag, frame_cnt, last_capture_time FROM guard_data WHERE task_id=:task"));
+            "rssi, snr, level, tag, frame_cnt, last_capture_time FROM guard_data WHERE task_id=:task"));
         q.bindValue(QStringLiteral(":task"), taskId);
         if (!q.exec())
             return {};

@@ -5,6 +5,22 @@
 #include "taskmanager.h"
 #include "tcpmanager.h"
 
+namespace {
+
+/* 固件逻辑芯片号（cmd.chip）：1=SX1262，5=LLCC68，见 LoraStruct.h 的芯片号约定。
+ * 芯片号不是连续下标，候选集/下发/回灌都按逻辑号对齐，
+ * 若拿槽位下标当芯片号，5 号芯片的任务收尾时会对不上运行记录。 */
+quint8 logicalChipId(int slot)
+{
+    static const quint8 kIds[LORA_CHIP_COUNT] = { 1, 5 };
+    if (slot < 0 || slot >= LORA_CHIP_COUNT) {
+        return 0;
+    }
+    return kIds[slot];
+}
+
+} // namespace
+
 AppService::AppService(DeviceManager *devices, TcpManager *tcp,
                        TaskManager *tasks, QObject *parent)
     : QObject(parent)
@@ -41,6 +57,8 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
                 s.iq = hit.iq;
                 s.rssi = hit.rssi;
                 s.snr = hit.snr;
+                // 电平直接取下位机上报的 RSSI，不做换算。
+                s.level = hit.rssi;
                 s.tag = hit.tag;
                 s.lastSeenMs = hit.last_seen_ms;
                 s.frameCnt = hit.frame_cnt;
@@ -113,7 +131,15 @@ QList<ChipRef> AppService::allOnlineChips() const
     for (LoraDevice *dev : list) {
         if (!dev || !dev->isBound())
             continue;
-        for (quint8 chip = 1; chip < dev->chipCount(); ++chip) {
+        // 按设备实际芯片数遍历槽位，再把槽位换成固件逻辑芯片号：
+        // 之前用槽位下标当芯片号（chip 从 1 到 chipCount-1），
+        // 2 芯片设备只会枚举出 1 号，LLCC68(5) 永远不出现。
+        // 变量名不能叫 slots：Qt 的 slots 是宏（Q_SLOTS），预处理后会被抹成空
+        const int slotCount = qMin(dev->chipCount(), LORA_CHIP_COUNT);
+        for (int slot = 0; slot < slotCount; ++slot) {
+            const quint8 chip = logicalChipId(slot);
+            if (chip == 0)
+                continue;
             out.append(ChipRef{dev->deviceId(), chip});
         }
     }
@@ -339,6 +365,16 @@ void AppService::stopSession()
 qint64 AppService::currentTemplateId() const
 {
     return m_tasks ? m_tasks->currentTemplateId() : -1;
+}
+
+TemplateType AppService::currentTemplateType() const
+{
+    return m_tasks ? m_tasks->currentTemplateType() : TemplateType::Scan;
+}
+
+qint64 AppService::runningTaskId(DeviceId id, quint8 chip) const
+{
+    return m_tasks ? m_tasks->runningTaskId(id, chip) : 0;
 }
 
 bool AppService::cancelTask(qint64 taskId)

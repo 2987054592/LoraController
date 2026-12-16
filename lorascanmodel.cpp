@@ -1,5 +1,20 @@
 #include "lorascanmodel.h"
 #include <algorithm>
+#include <QDateTime>
+
+namespace {
+
+// 捕获时间按毫秒时间戳存，展示时格式化成可读时间；0 表示还没有记录
+QString formatCaptureTime(quint64 ms)
+{
+    if (ms == 0) {
+        return QString();
+    }
+    return QDateTime::fromMSecsSinceEpoch(qint64(ms)).toString(
+        QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+}
+
+} // namespace
 
 lorascanmodel::lorascanmodel(QObject *parent) : QAbstractTableModel(parent) {}
 
@@ -27,9 +42,9 @@ QVariant lorascanmodel::data(const QModelIndex &index, int role) const {
         case LevelColumn:
             return info.level;
         case FirstCaptureColumn:
-            return info.first_capture_time;
+            return formatCaptureTime(info.first_capture_time);
         case FinallyCaptureColumn:
-            return info.finally_capture_time;
+            return formatCaptureTime(info.finally_capture_time);
         case CaptureCountColumn:
             return info.capture_count;
         case KeyMonitorColumn:
@@ -68,6 +83,31 @@ void lorascanmodel::addScan(const scanStruct &info) {
     beginInsertRows(QModelIndex(), m_scanList.size(), m_scanList.size());
     m_scanList.append(info);
     endInsertRows();
+}
+
+void lorascanmodel::applyScan(const scanStruct &info) {
+    // 同频同 SF 视为同一条信号：合并而不是追加，避免持续上报把表刷爆
+    for (int row = 0; row < m_scanList.size(); ++row) {
+        scanStruct &item = m_scanList[row];
+        if (item.freq_hz != info.freq_hz || item.sf != info.sf) {
+            continue;
+        }
+        item.level = info.level;
+        item.finally_capture_time = info.finally_capture_time;
+        item.capture_count += 1;
+        emit dataChanged(index(row, 0), index(row, ColumnCount - 1));
+        return;
+    }
+    addScan(info);
+}
+
+void lorascanmodel::clearScans() {
+    if (m_scanList.isEmpty()) {
+        return;
+    }
+    beginResetModel();
+    m_scanList.clear();
+    endResetModel();
 }
 
 void lorascanmodel::removeScanAt(int row) {

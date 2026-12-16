@@ -21,7 +21,6 @@ signals:
     void operationClicked(int row,const commonoperation &operation);
 protected:
     void setModel(QAbstractItemModel *model) override;
-    bool eventFilter(QObject *watched, QEvent *event) override;   // 吞掉操作列表头的点击
 private:
     void rebuildOperationCells();
     void onHeaderClicked(int logicalIndex);   // 接管表头点击，实现排序

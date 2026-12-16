@@ -87,6 +87,10 @@ public:
     QList<ChipTaskPolicy> chipTaskPolicies() const;
     void stopSession();
     qint64 currentTemplateId() const;
+    // 当前会话的模板类型：命中落库时按类型选记录表
+    TemplateType currentTemplateType() const;
+    // 某颗芯片当前正在跑的任务 id（0 = 没有）
+    qint64 runningTaskId(DeviceId id, quint8 chip) const;
     bool cancelTask(qint64 taskId);
     bool stopTask(qint64 taskId);
     void stopAllTasks();
