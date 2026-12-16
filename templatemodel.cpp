@@ -154,17 +154,19 @@ void templatemodel::sort(int column, Qt::SortOrder order) {
     beginResetModel();
 
     std::stable_sort(m_templates.begin(), m_templates.end(),
-        [column, order](const TemplateInfo &a, const TemplateInfo &b) {
-            bool less = false;
+        [column, order](const TemplateInfo &lhs, const TemplateInfo &rhs) {
+            // 降序时交换比较对象，不能对 less 取反：!less 对相等元素返回 true，
+            // 违反严格弱序，std::stable_sort 会越界读写导致闪退
+            const TemplateInfo &a = order == Qt::AscendingOrder ? lhs : rhs;
+            const TemplateInfo &b = order == Qt::AscendingOrder ? rhs : lhs;
             switch (column) {
-            case ShortcutColumn: less = a.isShortcut < b.isShortcut; break;
-            case NameColumn:     less = QString::localeAwareCompare(a.name, b.name) < 0; break;
-            case TypeColumn:     less = static_cast<int>(a.type) < static_cast<int>(b.type); break;
-            case CreatedColumn:  less = a.createdAt < b.createdAt; break;
-            case UpdatedColumn:  less = a.updatedAt < b.updatedAt; break;
-            default:             less = false; break;
+            case ShortcutColumn: return a.isShortcut < b.isShortcut;
+            case NameColumn:     return QString::localeAwareCompare(a.name, b.name) < 0;
+            case TypeColumn:     return static_cast<int>(a.type) < static_cast<int>(b.type);
+            case CreatedColumn:  return a.createdAt < b.createdAt;
+            case UpdatedColumn:  return a.updatedAt < b.updatedAt;
+            default:             return false;
             }
-            return order == Qt::AscendingOrder ? less : !less;
         });
 
     endResetModel();

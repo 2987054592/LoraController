@@ -126,31 +126,29 @@ void templatechannelmodel::sort(int column, Qt::SortOrder order)
     beginResetModel();
 
     std::stable_sort(m_rows.begin(), m_rows.end(),
-        [column, order](const Channel &a, const Channel &b) {
-            bool less = false;
+        [column, order](const Channel &lhs, const Channel &rhs) {
+            // 降序时交换比较对象，不能对 less 取反：!less 对相等元素返回 true，
+            // 违反严格弱序，std::stable_sort 会越界读写导致闪退
+            const Channel &a = order == Qt::AscendingOrder ? lhs : rhs;
+            const Channel &b = order == Qt::AscendingOrder ? rhs : lhs;
             switch (column) {
             case EnableColumn:
-                less = (a.enabled != b.enabled)
-                        ? (a.enabled < b.enabled)
-                        : (a.chip.deviceId != b.chip.deviceId
-                            ? a.chip.deviceId < b.chip.deviceId
-                            : a.chip.chip < b.chip.chip);
-                break;
+                if (a.enabled != b.enabled)
+                    return a.enabled < b.enabled;
+                if (a.chip.deviceId != b.chip.deviceId)
+                    return a.chip.deviceId < b.chip.deviceId;
+                return a.chip.chip < b.chip.chip;
             case McuColumn:
-                less = (a.chip.deviceId != b.chip.deviceId)
-                        ? a.chip.deviceId < b.chip.deviceId
-                        : a.chip.chip < b.chip.chip;
-                break;
+                if (a.chip.deviceId != b.chip.deviceId)
+                    return a.chip.deviceId < b.chip.deviceId;
+                return a.chip.chip < b.chip.chip;
             case ChipColumn:
-                less = (a.chip.chip != b.chip.chip)
-                        ? a.chip.chip < b.chip.chip
-                        : a.chip.deviceId < b.chip.deviceId;
-                break;
+                if (a.chip.chip != b.chip.chip)
+                    return a.chip.chip < b.chip.chip;
+                return a.chip.deviceId < b.chip.deviceId;
             default:
-                less = false;
-                break;
+                return false;
             }
-            return order == Qt::AscendingOrder ? less : !less;
         });
 
     endResetModel();

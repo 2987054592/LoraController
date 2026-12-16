@@ -2,7 +2,6 @@
 #include <QEvent>
 #include <QHeaderView>
 #include <QHBoxLayout>
-#include <QHoverEvent>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QStandardItemModel>
@@ -15,7 +14,8 @@ CTable::CTable(QWidget *parent) :
     // 手动接管表头点击排序（升/降序切换 + 操作列不排序）
     horizontalHeader()->setSectionsClickable(true);
     horizontalHeader()->setSortIndicatorShown(false);   // 排序后才显示箭头
-    horizontalHeader()->installEventFilter(this);   // 拦截操作列表头点击
+    // 表头的鼠标事件实际投递给它的 viewport，过滤器必须装在 viewport 上才收得到
+    horizontalHeader()->viewport()->installEventFilter(this);   // 拦截操作列表头点击
     connect(horizontalHeader(), &QHeaderView::sectionClicked,
             this, &CTable::onHeaderClicked);
     horizontalHeader()->setStretchLastSection(false);
@@ -97,8 +97,12 @@ void CTable::rebuildOperationCells()
 void CTable::onHeaderClicked(int logicalIndex)
 {
     // 操作列不参与排序；logicalIndex < 0 是表头空白区，同样忽略
-    if (logicalIndex < 0 || logicalIndex == m_operationColumn)
+    if (logicalIndex < 0 || logicalIndex == m_operationColumn) {
+        // 兜底：sectionClicked 之前 QHeaderView 已用 flipSortIndicator 改过内部排序状态，
+        // 这里复位回真正的排序列，避免箭头停在操作列
+        horizontalHeader()->setSortIndicator(m_sortColumn, m_sortOrder);
         return;
+    }
 
     Qt::SortOrder order;
     if (logicalIndex == m_sortColumn) {
@@ -119,4 +123,19 @@ void CTable::onHeaderClicked(int logicalIndex)
 
     if (QAbstractItemModel *m = model())
         m->sort(logicalIndex, order);
+}
+
+bool CTable::eventFilter(QObject *watched, QEvent *event)
+{
+    QHeaderView *header = horizontalHeader();
+    if (watched == header->viewport() && m_operationColumn >= 0
+            && (event->type() == QEvent::MouseButtonPress
+                || event->type() == QEvent::MouseButtonDblClick)) {
+        // 事件坐标是相对 viewport 的，换算到表头坐标系再判断列
+        const QPoint pos = static_cast<QWidget *>(watched)->mapTo(header,
+                static_cast<QMouseEvent *>(event)->pos());
+        if (header->logicalIndexAt(pos) == m_operationColumn)
+            return true;   // 操作列不可点击：吃掉按下事件，QHeaderView 就不会记录 pressed，也不会翻转排序箭头
+    }
+    return QTableView::eventFilter(watched, event);
 }

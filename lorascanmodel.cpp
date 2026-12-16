@@ -135,19 +135,21 @@ void lorascanmodel::sort(int column, Qt::SortOrder order) {
     beginResetModel();
 
     std::stable_sort(m_scanList.begin(), m_scanList.end(),
-        [column, order](const scanStruct &a, const scanStruct &b) {
-            bool less = false;
+        [column, order](const scanStruct &lhs, const scanStruct &rhs) {
+            // 降序时交换比较对象，不能对 less 取反：!less 对相等元素返回 true，
+            // 违反严格弱序，std::stable_sort 会越界读写导致闪退
+            const scanStruct &a = order == Qt::AscendingOrder ? lhs : rhs;
+            const scanStruct &b = order == Qt::AscendingOrder ? rhs : lhs;
             switch (column) {
-            case HzColumn:             less = a.freq_hz < b.freq_hz; break;
-            case SfColumn:             less = a.sf < b.sf; break;
-            case LevelColumn:          less = a.level < b.level; break;
-            case FirstCaptureColumn:   less = a.first_capture_time < b.first_capture_time; break;
-            case FinallyCaptureColumn: less = a.finally_capture_time < b.finally_capture_time; break;
-            case CaptureCountColumn:   less = a.capture_count < b.capture_count; break;
-            case KeyMonitorColumn:     less = a.key_monitoring < b.key_monitoring; break;
-            default:                   less = false; break;
+            case HzColumn:             return a.freq_hz < b.freq_hz;
+            case SfColumn:             return a.sf < b.sf;
+            case LevelColumn:          return a.level < b.level;
+            case FirstCaptureColumn:   return a.first_capture_time < b.first_capture_time;
+            case FinallyCaptureColumn: return a.finally_capture_time < b.finally_capture_time;
+            case CaptureCountColumn:   return a.capture_count < b.capture_count;
+            case KeyMonitorColumn:     return a.key_monitoring < b.key_monitoring;
+            default:                   return false;
             }
-            return order == Qt::AscendingOrder ? less : !less;
         });
 
     endResetModel();
