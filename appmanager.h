@@ -13,6 +13,7 @@ class AppService;
 class MainWindow;
 class DataManager;
 class DataService;
+class SessionRecordBridge;
 
 // 应用组合根：创建/持有所有管理器与主窗口，main 只创建它。
 class AppManager : public QObject
@@ -39,6 +40,7 @@ private:
     AppService *m_appService = nullptr;
     DataManager *m_dataManager = nullptr;    // 拥有：SQLite 连接池（DataService 编排使用）
     DataService *m_dataService = nullptr;    // 拥有：数据层业务门面
+    SessionRecordBridge *m_recordBridge = nullptr;   // 拥有：会话/命中落库桥（组合根只组装）
     std::unique_ptr<MainWindow> m_window;
 };
 

@@ -25,7 +25,8 @@ bool DataManager::initialize(int poolSizePerDb)
         if (!openConnection(QStringLiteral("data_%1").arg(i), DbRole::Data))
             return false;
     }
-    return !m_freeSys.isEmpty() && !m_freeData.isEmpty();
+    m_ready = !m_freeSys.isEmpty() && !m_freeData.isEmpty();
+    return m_ready;
 }
 
 bool DataManager::openConnection(const QString &name, DbRole role)

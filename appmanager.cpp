@@ -4,6 +4,7 @@
 #include "datamanager.h"
 #include "dataservice.h"
 #include "devicemanager.h"
+#include "sessionrecordbridge.h"
 #include "taskmanager.h"
 #include "tcptransport.h"
 #include "tcpservice.h"
@@ -11,7 +12,6 @@
 #include "mainwindow.h"
 
 #include <QApplication>
-#include <QDateTime>
 #include <QDebug>
 #include <QFile>
 
@@ -23,60 +23,28 @@ AppManager::AppManager(QObject *parent)
     m_tcpManager    = new TcpManager(m_transport, this);
     m_deviceManager = new DeviceManager(m_tcpService, this);
     m_taskManager   = new TaskManager(m_deviceManager, this);
-    m_appService    = new AppService(m_deviceManager, m_tcpManager,
-                                     m_taskManager, this);
 
-    // 数据层：连接池 + 业务门面（内部编排各子 Service）
+    // 数据层：连接池 + 业务门面（内部编排各子 Service）。
+    // DataService 不再依赖 AppService（依赖方向 app→data 单向下沉），
+    // 故先于 AppService 创建。
     m_dataManager = new DataManager(this);
     if (!m_dataManager->initialize(4)) {
         qWarning() << "[AppManager] 数据库初始化失败，模板/命中落库不可用:"
                    << m_dataManager->sysDbPath() << m_dataManager->dataDbPath();
     }
-    m_dataService = new DataService(m_dataManager, m_appService, this);
+    m_dataService = new DataService(m_dataManager, this);
 
-    // 落库接线：会话生命周期 → task_record；命中上报 → 三张命中表（按会话模板类型路由）。
-    connect(m_appService, &AppService::sessionChanged, this,
-            [this](qint64, bool active) {
-                if (active) {
-                    const qint64 tplId = m_appService->currentTemplateId();
-                    QString tplName;
-                    if (tplId > 0) {
-                        TemplateInfo info;
-                        if (m_dataService->loadTemplate(tplId, info)) {
-                            tplName = info.name;
-                        }
-                    }
-                    m_dataService->recordSession(tplId, tplName,
-                                                 m_appService->currentTemplateType(),
-                                                 QDateTime::currentMSecsSinceEpoch());
-                } else {
-                    m_dataService->finishSession(m_dataService->lastRecordId(),
-                                                 QDateTime::currentMSecsSinceEpoch(),
-                                                 0, QString());
-                }
-            });
+    m_appService = new AppService(m_deviceManager, m_tcpManager,
+                                  m_taskManager, m_dataService, this);
 
-    connect(m_appService, &AppService::hitReceived, this,
-            [this](const HitSummary &hit) {
-                const qint64 recordId = m_dataService->lastRecordId();
-                if (recordId <= 0) {
-                    return;   // 会话尚未落库（无 task_record 关联），丢弃
-                }
-                RecordTableType table = RecordTableType::ScanData;
-                switch (m_appService->currentTemplateType()) {
-                case TemplateType::Primary:
-                    table = RecordTableType::MonitorData;
-                    break;
-                case TemplateType::DMRx:
-                    table = RecordTableType::GuardData;
-                    break;
-                default:
-                    table = RecordTableType::ScanData;
-                    break;
-                }
-                m_dataService->recordHit(table, recordId,
-                                         m_appService->currentTemplateId(), hit);
-            });
+    // 在线芯片来源注入：数据层不依赖设备层，在线全集由组合根供给（模板在线表展示用）
+    m_dataService->setOnlineChipSource([this]() {
+        return m_appService ? m_appService->allOnlineChips() : QList<ChipRef>();
+    });
+
+    /* 落库接线：会话/命中的落库规则封装在 SessionRecordBridge（组合根只组装，不写业务）。
+     * 会话管理类*/
+    m_recordBridge = new SessionRecordBridge(m_appService, m_dataService, this);
 }
 
 AppManager::~AppManager() = default;

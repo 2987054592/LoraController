@@ -3,6 +3,7 @@
 
 #include "centeredcheckdelegate.h"
 #include "ctable.h"
+#include "appservice.h"
 #include "dataservice.h"
 #include "templatecreatedialog.h"
 #include "templateeditdialog.h"
@@ -18,9 +19,11 @@
 
 #include <optional>
 
-TemplateManagerDialog::TemplateManagerDialog(DataService *service, QWidget *parent)
+TemplateManagerDialog::TemplateManagerDialog(AppService *appService, DataService *service,
+                                             QWidget *parent)
     : BaseDialog(parent)
     , ui(new Ui::contentRoot)
+    , m_appService(appService)
     , m_service(service)
 {
     ui->setupUi(contentWidget());
@@ -175,10 +178,10 @@ void TemplateManagerDialog::onOperationClicked(int row, const commonoperation &o
     }
 }
 
-/* 启动：候选芯片由 DataService 按模板类型从 db/在线设备取，UI 不传 */
+/* 启动：走 AppService::startTemplateById（候选/在线校验在任务门面），失败原因透出 */
 void TemplateManagerDialog::startTemplateAt(int row)
 {
-    if (!m_service) {
+    if (!m_appService) {
         return;
     }
 
@@ -187,10 +190,13 @@ void TemplateManagerDialog::startTemplateAt(int row)
         return;
     }
 
-    if (m_service->startTemplateById(tpl->id) <= 0) {
+    QString err;
+    if (m_appService->startTemplateById(tpl->id, &err) <= 0) {
         QMessageBox::warning(this, QStringLiteral("启动失败"),
-                             QStringLiteral("模板「%1」启动失败：模板不存在、条目为空或当前没有可用芯片。")
-                                 .arg(tpl->name));
+            err.isEmpty()
+                ? QStringLiteral("模板「%1」启动失败：模板不存在、条目为空或当前没有可用芯片。")
+                      .arg(tpl->name)
+                : err);
         return;
     }
 

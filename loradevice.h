@@ -45,6 +45,10 @@ public:
     void onTxTimeout(quint16 seq, const lora_ap_tx_stat_t &stat);
     void abortAll(const QString &reason);
 
+    // ACK 超时清扫：设备"在线但不响应"时 pending 只靠 onAck 清理会永久占用 seq
+    // （queryDeviceInfo 回调永不触发、seq 逐渐耗尽）。由 DeviceManager 定时驱动。
+    void sweepPendingTimeouts(qint64 nowMs, qint64 timeoutMs);
+
 signals:
     void bound(DeviceId id);
     void infoChanged();

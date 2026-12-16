@@ -3,16 +3,15 @@
 #include "datamanager.h"
 #include "dbparamsource.h"
 #include "datarecords.h"
-#include "appservice.h"
+#include "itaskparamsource.h"
 
 #include <QDateTime>
 #include <QSet>
 #include <QSqlDatabase>
 
-DataService::DataService(DataManager *dm, AppService *apps, QObject *parent)
+DataService::DataService(DataManager *dm, QObject *parent)
     : QObject(parent)
     , m_dm(dm)
-    , m_apps(apps)
 {
     m_templateService    = new TemplateService(dm, this);
     m_dbSource           = new DbParamSource(m_templateService);   // 参数源唯一实现：读 db
@@ -125,10 +124,11 @@ QList<TemplateGuardItem> DataService::loadGuardItems(qint64 templateId, bool all
 
 QList<ChipRef> DataService::onlineChips() const
 {
-    return m_apps ? m_apps->allOnlineChips() : QList<ChipRef>();
+    // 来源由组合根注入（AppService::allOnlineChips）；未注入时视为空。
+    return m_onlineChips ? m_onlineChips() : QList<ChipRef>();
 }
 
-QList<ChipRef> DataService::candidateChips(qint64 templateId)
+QList<ChipRef> DataService::candidateChips(qint64 templateId) const
 {
     QList<ChipRef> out;
     TemplateInfo info;
@@ -136,8 +136,8 @@ QList<ChipRef> DataService::candidateChips(qint64 templateId)
         return out;   // 模板不存在
     }
     if (info.type != TemplateType::Scan) {
-        // 重点/控守条目表不带芯片，候选取"当前在线设备的全部芯片"。
-        return onlineChips();
+        // 重点/控守条目表不带芯片：返回空，由调用方（AppService）用在线全集补齐。
+        return out;
     }
     // 扫描模板：芯片登记在 template_scan_channel（一行 = 一颗芯片），只取 is_enable=1。
     QSet<quint64> seen;
@@ -154,19 +154,14 @@ QList<ChipRef> DataService::candidateChips(qint64 templateId)
     return out;
 }
 
-// ---- 模板启动 ----
-
-qint64 DataService::startTemplateById(qint64 templateId)
+ITaskParamSource *DataService::paramSource() const
 {
-    if (!m_apps) {
-        return 0;
-    }
-    const QList<ChipRef> chips = candidateChips(templateId);
-    if (chips.isEmpty()) {
-        return 0;   // 无可用候选（扫描模板未登记芯片 / 设备全离线）
-    }
-    const bool ok = m_apps->startTemplate(m_dbSource, templateId, chips);
-    return ok ? templateId : 0;
+    return m_dbSource;
+}
+
+bool DataService::isDbAvailable() const
+{
+    return m_dm && m_dm->isReady();
 }
 
 // ---- 会话/命中落库 ----
@@ -174,8 +169,9 @@ qint64 DataService::startTemplateById(qint64 templateId)
 qint64 DataService::recordSession(qint64 templateId, const QString &name,
                                   TemplateType type, qint64 startedAtMs)
 {
-    m_lastRecordId = m_taskRecordService->create(templateId, name, type, startedAtMs);
-    return m_lastRecordId;
+    // 会话记录 id 由调用方（SessionRecordBridge）持有并随会话收尾失效；
+    // 本类不再保存"最近一次 id"（旧实现从不复位，会污染下一会话的命中归属）。
+    return m_taskRecordService->create(templateId, name, type, startedAtMs);
 }
 
 bool DataService::finishSession(qint64 recordId, qint64 finishedAtMs,
@@ -184,17 +180,17 @@ bool DataService::finishSession(qint64 recordId, qint64 finishedAtMs,
     return m_taskRecordService->finish(recordId, finishedAtMs, status, summary);
 }
 
-bool DataService::recordHit(RecordTableType table, qint64 taskId, qint64 templateId,
+bool DataService::recordHit(RecordTableType table, qint64 recordId, qint64 templateId,
                             const HitSummary &hit, const QByteArray &payload)
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     switch (table) {
     case RecordTableType::ScanData:
-        return m_scanDataService->addHit(taskId, templateId, hit, now);
+        return m_scanDataService->addHit(recordId, templateId, hit, now);
     case RecordTableType::MonitorData:
-        return m_monitorDataService->addHit(taskId, templateId, hit, now);
+        return m_monitorDataService->addHit(recordId, templateId, hit, now);
     case RecordTableType::GuardData:
-        return m_guardDataService->addCapture(taskId, templateId, hit, payload, now);
+        return m_guardDataService->addCapture(recordId, templateId, hit, payload, now);
     }
     return false;
 }

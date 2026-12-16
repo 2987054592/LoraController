@@ -7,6 +7,7 @@
 #include "commonoperation.h"
 #include "templateservice.h"
 
+class AppService;
 class DataService;
 class templatemodel;
 
@@ -21,7 +22,9 @@ class TemplateManagerDialog : public BaseDialog
 {
     Q_OBJECT
 public:
-    explicit TemplateManagerDialog(DataService *service, QWidget *parent = nullptr);
+    // 启动走 AppService::startTemplateById（任务门面），数据 CRUD 走 DataService
+    explicit TemplateManagerDialog(AppService *appService, DataService *service,
+                                   QWidget *parent = nullptr);
     ~TemplateManagerDialog() override;
 
 private slots:
@@ -39,6 +42,7 @@ private:
     void editTemplateAt(int row);
 
     Ui::contentRoot *ui = nullptr;
+    AppService *m_appService = nullptr;   // 使用，不拥有（启动模板）
     DataService *m_service = nullptr;
     templatemodel *m_model = nullptr;
     QList<TemplateInfo> m_all;   // 全量模板（筛选在弹窗里做，模型只拿筛后的集合）

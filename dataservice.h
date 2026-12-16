@@ -4,19 +4,20 @@
 #include <QObject>
 #include <QList>
 #include <QByteArray>
+#include <functional>
 
 #include "templateservice.h"
 #include "loracommonstruct.h"
 
 class DataManager;
-class AppService;
-struct DeviceSummary;
 class DbParamSource;
 class TaskRecordService;
 class ScanDataService;
 class MonitorDataService;
 class GuardDataService;
 class TxDataService;
+class ITaskParamSource;
+class ITaskParamSource;
 
 // 命中落库的目标表，由上游（任务本身）明确指定，门面不猜。
 enum class RecordTableType {
@@ -32,7 +33,7 @@ class DataService : public QObject
 {
     Q_OBJECT
 public:
-    explicit DataService(DataManager *dm, AppService *apps, QObject *parent = nullptr);
+    explicit DataService(DataManager *dm, QObject *parent = nullptr);
 
     // ---- 模板用例 ----
     bool saveTemplate(TemplateInfo &info);                  // 新建/编辑身份
@@ -64,32 +65,41 @@ public:
     QList<TemplateGuardItem> loadGuardItems(qint64 templateId, bool all);
 
     // 在线芯片全集：当前在线设备的全部芯片（UI 在线表展示用，与模板无关）。
+    // 数据层不依赖设备层：来源由组合根注入（AppService::allOnlineChips）。
     QList<ChipRef> onlineChips() const;
 
-    // 候选芯片：由模板类型决定来源，调用方不再传入（避免"空列表"二义）。
-    //   Scan            → 配置库 template_scan_channel（is_enable=1）登记的 (device_id, chip)
-    //   Primary / DMRx  → 当前在线设备的全部芯片（条目表不带芯片）
-    QList<ChipRef> candidateChips(qint64 templateId);
+    // 候选芯片（纯 DB 读，不碰设备层）：扫描模板返回 template_scan_channel
+    // （is_enable=1）登记的 (device_id, chip)（同芯片多行去重）；
+    // 重点/控守条目不带芯片，返回空，由调用方（AppService）用在线全集补齐。
+    QList<ChipRef> candidateChips(qint64 templateId) const;
 
-    // 装载模板 → DbParamSource 从 db 装载条目 → 统一入口 startTemplate(src, templateId, candidates)。
-    // 候选芯片由本方法按模板类型从 db/在线设备取。返回模板 id（>0 成功；0 模板不存在/无可用芯片）。
-    qint64 startTemplateById(qint64 templateId);
+    // 参数源访问器（唯一实现 DbParamSource，读 db）。模板启动流程由 AppService
+    // 编排：候选/在线校验归 AppService，本类只供数据——依赖方向 app→data 单向。
+    ITaskParamSource *paramSource() const;
 
-    // ---- 会话/命中落库（由组合根接线调用）----
+    // ---- 会话/命中落库（由 SessionRecordBridge 桥接调用）----
     qint64 recordSession(qint64 templateId, const QString &name,
                          TemplateType type, qint64 startedAtMs);
     bool finishSession(qint64 recordId, qint64 finishedAtMs,
                        int status, const QString &summary);
     // 命中落库：表类型由上游明确；templateId 冗余落库，避免后续按模板查询时跨表。
-    bool recordHit(RecordTableType table, qint64 taskId, qint64 templateId,
+    // recordId 是 task_record.id（会话记录 id）——DB 的 task_id 列存的即它，
+    // 形参由 taskId 更名以消歧（旧名让人误以为是 TaskManager 的内存 taskId）。
+    bool recordHit(RecordTableType table, qint64 recordId, qint64 templateId,
                    const HitSummary &hit, const QByteArray &payload = QByteArray());
 
-    // 最近一次会话记录 id（TaskManager 创建会话后写入，供命中落库关联）。
-    qint64 lastRecordId() const { return m_lastRecordId; }
+    // 数据库是否可用（初始化失败时落库静默失败，UI 需要显式提示）
+    bool isDbAvailable() const;
+
+    // 注入在线芯片来源（组合根装配时调用，替代原先对 AppService 的直接依赖）
+    void setOnlineChipSource(std::function<QList<ChipRef>()> source)
+    {
+        m_onlineChips = std::move(source);
+    }
 
 private:
     DataManager *m_dm = nullptr;            // 使用，不拥有
-    AppService *m_apps = nullptr;           // 使用，不拥有（startTemplate 任务门面 / 在线芯片）
+    std::function<QList<ChipRef>()> m_onlineChips;   // 在线芯片来源（组合根注入，不拥有）
 
     TemplateService *m_templateService = nullptr;
     DbParamSource *m_dbSource = nullptr;    // 参数源唯一实现（读 db），随本对象回收
@@ -98,8 +108,6 @@ private:
     MonitorDataService *m_monitorDataService = nullptr;
     GuardDataService *m_guardDataService = nullptr;
     TxDataService *m_txDataService = nullptr;
-
-    qint64 m_lastRecordId = -1;
 };
 
 #endif // DATASERVICE_H

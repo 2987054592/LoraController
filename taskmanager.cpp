@@ -137,9 +137,17 @@ void TaskManager::endSessionIfIdle()
         return;
     }
 
+    endSession(static_cast<int>(TaskState::Finished));
+}
+
+void TaskManager::endSession(int status)
+{
+    m_garrison.leave();   // 会话结束，恢复芯片的重点任务资格（决策点 2/3：自动弹性）
+
     m_session.active = false;
     m_session.endedMs = nowMs();
     emit sessionChanged(m_session.id, false);
+    emit sessionEnded(m_session.id, status);
 }
 
 qint64 TaskManager::submitScan(const ScanLaunch &launch)
@@ -327,11 +335,7 @@ void TaskManager::stopSession()
         return;
     }
     stopAll();
-    m_garrison.leave();   // 会话结束，恢复芯片的重点任务资格（决策点 2/3：自动弹性）
-
-    m_session.active = false;
-    m_session.endedMs = nowMs();
-    emit sessionChanged(m_session.id, false);
+    endSession(static_cast<int>(TaskState::Cancelled));
 }
 
 qint64 TaskManager::currentTemplateId() const

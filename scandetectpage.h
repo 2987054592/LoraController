@@ -8,6 +8,7 @@
 class lorascanmodel;
 class AppService;
 class DataService;
+class QToolButton;
 struct HitSummary;
 
 QT_BEGIN_NAMESPACE
@@ -55,6 +56,7 @@ private:
     lorascanmodel *m_scanModel = nullptr;
     AppService *m_appService = nullptr;
     DataService *m_dataService = nullptr;
+    QToolButton *m_stopButton = nullptr;   // 停止当前模板会话（唯一停止入口）
     void InitPagehelper();
     void InitUi();
 };

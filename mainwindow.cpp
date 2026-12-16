@@ -8,6 +8,7 @@
 
 #include "appservice.h"
 #include "dataservice.h"
+#include "toastdialog.h"
 
 MainWindow::MainWindow(AppService *appService, DataService *dataService,
                        QWidget *parent)
@@ -76,4 +77,16 @@ void MainWindow::initTcp() {
     connect(m_appService, &AppService::deviceBound, this, [](DeviceId id) {
         qDebug() << "设备握手完成, 真实ID:" << id;
     });
+
+    // 监听失败可见化：此前 listenError 四层转发到 AppService 后无任何消费者
+    connect(m_appService, &AppService::listenError, this, [this](const QString &err) {
+        ToastDialog::showToast(QStringLiteral("TCP 监听失败：%1").arg(err), false, this);
+    });
+
+    // 数据库不可用显式暴露：此前只 qWarning，落库全部静默失败、界面照常运行
+    if (m_dataService && !m_dataService->isDbAvailable()) {
+        ToastDialog::showToast(
+            QStringLiteral("数据库初始化失败：模板/命中落库不可用，请检查程序目录 db 权限"),
+            false, this);
+    }
 }

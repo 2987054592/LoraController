@@ -1,4 +1,5 @@
 #include "appservice.h"
+#include "dataservice.h"
 #include "devicemanager.h"
 #include "itaskparamsource.h"
 #include "loradevice.h"
@@ -19,18 +20,37 @@ quint8 logicalChipId(int slot)
     return kIds[slot];
 }
 
+/* 候选集校验：目标未绑定设备 / 设备不在线都直接拒绝。
+ * 条目只来自 is_enable=1 的记录（loadScanChannels/Items(all=false) 已过滤），
+ * 这里只补"设备在线"这一维度——候选全离线时任务会永久排队，会话永不收场
+ * （叠加此前"UI 无停止入口"缺陷，用户只能重启进程自救）。 */
+QString checkCandidatesOnline(const QList<ChipRef> &chips, DeviceManager *devices)
+{
+    for (const ChipRef &ref : chips) {
+        if (ref.deviceId == 0) {
+            return QStringLiteral("存在未绑定设备的目标芯片（device_id=0），请先在模板条目里填写设备");
+        }
+        if (!devices || !devices->isDeviceOnline(ref.deviceId)) {
+            return QStringLiteral("设备 %1 不在线，无法启动模板").arg(ref.deviceId);
+        }
+    }
+    return QString();
+}
+
 } // namespace
 
 AppService::AppService(DeviceManager *devices, TcpManager *tcp,
-                       TaskManager *tasks, QObject *parent)
+                       TaskManager *tasks, DataService *data, QObject *parent)
     : QObject(parent)
     , m_devices(devices)
     , m_tcp(tcp)
     , m_tasks(tasks)
+    , m_data(data)
 {
     Q_ASSERT(m_devices);
     Q_ASSERT(m_tcp);
     Q_ASSERT(m_tasks);
+    Q_ASSERT(m_data);
 
     connect(m_devices, &DeviceManager::deviceAdded,
             this, &AppService::deviceAdded);
@@ -106,15 +126,14 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
             this, &AppService::taskFailed);
     connect(m_tasks, &TaskManager::sessionChanged,
             this, &AppService::sessionChanged);
+    connect(m_tasks, &TaskManager::sessionEnded,
+            this, &AppService::sessionEnded);
 
     connect(m_tcp, &TcpManager::listenError,
             this, &AppService::listenError);
 }
 
-bool AppService::isRunning() const
-{
-    return m_tcp && m_tcp->isRunning();
-}
+// isRunning() 已删除：全项目无调用者（TcpManager::isRunning 门面读接口保留）。
 
 int AppService::deviceCount() const
 {
@@ -213,9 +232,13 @@ bool AppService::queryChStatus(DeviceId id,
 
     return m_devices->queryChStatus(
         id,
-        [cb](bool ok, int errorCode, const lora_ap_ch_status_t &res) {
+        [this, id, cb](bool ok, int errorCode, const lora_ap_ch_status_t &res) {
             QList<ChipStatusSummary> chips;
             if (ok) {
+                if (LoraDevice *dev = m_devices->device(id)) {
+                    dev->setChipCount(qBound(1, static_cast<int>(res.channel_count), 4));
+                }
+
                 // 固件约定：空槽/未挂载芯片的 chip 字段为 0，按 channel_count 与 chip 过滤
                 const int count = qMin<int>(res.channel_count, 4);
                 for (int i = 0; i < count; ++i) {
@@ -285,55 +308,124 @@ bool AppService::startTemplate(const TaskTemplate &tpl,
 }
 
 bool AppService::startTemplate(ITaskParamSource *src, qint64 templateId,
-                               const QList<ChipRef> &candidates)
+                               const QList<ChipRef> &candidates, QString *error)
 {
-    if (!m_tasks || !src) {
+    const auto fail = [error](const QString &msg) {
+        if (error) {
+            *error = msg;
+        }
         return false;
+    };
+    if (!m_tasks || !src) {
+        return fail(QStringLiteral("内部错误：任务管理器或参数源为空"));
     }
 
     const TaskTemplate tpl = src->loadTemplate(templateId);
     if (tpl.id < 0) {
-        return false;   // db 里查无模板
+        return fail(QStringLiteral("模板不存在（id=%1）").arg(templateId));
     }
 
-    // 按模板类型装载条目。候选回填规则：条目自己带了芯片（扫描条目表有 device_id/chip）就沿用，
-    // 没带（重点扫描/控守条目）才用调用方给的全局候选集补齐——目标与来源分离。
+    // 按模板类型装载条目。候选回填规则：条目自己带了芯片（扫描条目表有 device_id/chip）
+    // 就沿用，没带（重点扫描/控守条目）才用调用方给的全局候选集补齐——目标与来源分离。
+    // 回填后统一做"任一目标设备不在线即拒绝"校验（只校验 is_enable=1 的条目，
+    // TemplateService 装载时已过滤），防止任务永久排队卡死会话。
     switch (tpl.type) {
     case TemplateType::Scan: {
         QList<ScanLaunch> launches = src->scanLaunches(templateId);
-        for (ScanLaunch &l : launches) {
-            if (l.candidates.isEmpty())
-                l.candidates = candidates;
-            if (l.candidates.isEmpty())
-                return false;   // 该条目没有目标芯片
+        if (launches.isEmpty()) {
+            return fail(QStringLiteral("模板没有启用的扫描条目"));
         }
-        return m_tasks->startTemplate(tpl, launches);
+        QList<ChipRef> all;
+        for (ScanLaunch &l : launches) {
+            if (l.candidates.isEmpty()) {
+                l.candidates = candidates;
+            }
+            all.append(l.candidates);
+        }
+        if (const QString err = checkCandidatesOnline(all, m_devices); !err.isEmpty()) {
+            return fail(err);
+        }
+        if (!m_tasks->startTemplate(tpl, launches)) {
+            return fail(QStringLiteral("启动失败：已有会话在运行或无有效任务"));
+        }
+        return true;
     }
     case TemplateType::Primary: {
         // 重点扫描条目按 cr 位图分流：多位 → MonitorScanTask（遍历），单位 → MonitorTask（固定）
         QList<RxLaunch> scanItems = src->monitorScanLaunches(templateId);
         QList<RxLaunch> monitorItems = src->monitorLaunches(templateId);
+        if (scanItems.isEmpty() && monitorItems.isEmpty()) {
+            return fail(QStringLiteral("模板没有启用的重点扫描/监测条目"));
+        }
+        QList<ChipRef> all;
         for (RxLaunch &l : scanItems) {
-            if (l.candidates.isEmpty())
+            if (l.candidates.isEmpty()) {
                 l.candidates = candidates;
+            }
+            all.append(l.candidates);
         }
         for (RxLaunch &l : monitorItems) {
-            if (l.candidates.isEmpty())
+            if (l.candidates.isEmpty()) {
                 l.candidates = candidates;
+            }
+            all.append(l.candidates);
         }
-        return m_tasks->startTemplate(tpl, scanItems, monitorItems);
+        if (const QString err = checkCandidatesOnline(all, m_devices); !err.isEmpty()) {
+            return fail(err);
+        }
+        if (!m_tasks->startTemplate(tpl, scanItems, monitorItems)) {
+            return fail(QStringLiteral("启动失败：已有会话在运行或无有效任务"));
+        }
+        return true;
     }
     case TemplateType::DMRx: {
         QList<RxLaunch> launches = src->guardLaunches(templateId);
-        for (RxLaunch &l : launches) {
-            if (l.candidates.isEmpty())
-                l.candidates = candidates;
+        if (launches.isEmpty()) {
+            return fail(QStringLiteral("模板没有启用的控守条目"));
         }
-        return m_tasks->startTemplate(tpl, launches);
+        QList<ChipRef> all;
+        for (RxLaunch &l : launches) {
+            if (l.candidates.isEmpty()) {
+                l.candidates = candidates;
+            }
+            all.append(l.candidates);
+        }
+        if (const QString err = checkCandidatesOnline(all, m_devices); !err.isEmpty()) {
+            return fail(err);
+        }
+        if (!m_tasks->startTemplate(tpl, launches)) {
+            return fail(QStringLiteral("启动失败：已有会话在运行或无有效任务"));
+        }
+        return true;
     }
     default:
-        return false;
+        return fail(QStringLiteral("未知的模板类型"));
     }
+}
+
+qint64 AppService::startTemplateById(qint64 templateId, QString *error)
+{
+    const auto fail = [error](const QString &msg) {
+        if (error) {
+            *error = msg;
+        }
+        return 0;
+    };
+    if (!m_data) {
+        return fail(QStringLiteral("内部错误：数据门面为空"));
+    }
+
+    // 候选来源：扫描模板取 db 条目登记的芯片；为空（重点/控守）用在线全集补齐。
+    QList<ChipRef> chips = m_data->candidateChips(templateId);
+    if (chips.isEmpty()) {
+        chips = allOnlineChips();
+    }
+    if (chips.isEmpty()) {
+        return fail(QStringLiteral("无可用候选芯片（扫描条目未登记芯片 / 设备全离线）"));
+    }
+
+    const bool ok = startTemplate(m_data->paramSource(), templateId, chips, error);
+    return ok ? templateId : 0;
 }
 
 void AppService::setChipTaskPolicies(const QList<ChipTaskPolicy> &policies)

@@ -203,3 +203,43 @@ void LoraDevice::abortAll(const QString &reason)
     }
     m_chips.clear();
 }
+
+/* 过期 pending 合成一条失败应答调用原回调（errorCode=2 与 AP_RESULT 码表"超时"一致）；
+ * 若过期 seq 是任务请求（芯片运行态 activeSeq），同步上报芯片任务异常并清芯片运行态，
+ * 避免"已中止任务"继续消费命中/结束上报。停止请求的 seq 不在芯片表，其回调收到
+ * 失败应答会自行清芯片并上报（beginStop 的 !msg.isOk 分支），不会误伤。 */
+void LoraDevice::sweepPendingTimeouts(qint64 nowMs, qint64 timeoutMs)
+{
+    QList<quint16> expired;
+    for (auto it = m_pending.constBegin(); it != m_pending.constEnd(); ++it) {
+        if (nowMs - it->createdAtMs > timeoutMs) {
+            expired.append(it.key());
+        }
+    }
+
+    for (const quint16 seq : expired) {
+        auto it = m_pending.find(seq);
+        if (it == m_pending.end()) {
+            continue;   // 前面回调重入时已被清理（如停止回调顺带清了旧任务 pending）
+        }
+        const PendingAck pending = it.value();
+        m_pending.erase(it);
+
+        LoraMessage fake;
+        fake.seq = seq;
+        fake.isOk = false;
+        fake.errorCode = 2;
+        if (pending.handler) {
+            pending.handler(fake);
+        }
+
+        for (auto c = m_chips.begin(); c != m_chips.end(); ++c) {
+            if (c->running && c->activeSeq == seq) {
+                emit chipTaskAborted(m_deviceId, c.key(),
+                                     static_cast<int>(c->reqType), 2);
+                m_chips.erase(c);
+                break;
+            }
+        }
+    }
+}

@@ -4,6 +4,14 @@
 #include "tcpservice.h"
 
 #include <cstring>
+#include <QDateTime>
+#include <QTimer>
+
+namespace {
+
+constexpr qint64 kPendingAckTimeoutMs = 3000;   // ACK 等待窗口：3s 无应答即视为不响应
+
+} // namespace
 
 DeviceManager::DeviceManager(TcpService *service, QObject *parent)
     : QObject(parent)
@@ -18,6 +26,13 @@ DeviceManager::DeviceManager(TcpService *service, QObject *parent)
             this, &DeviceManager::onClientDisconnected);
     connect(m_service, &TcpService::messageReceived,
             this, &DeviceManager::onMessageReceived);
+
+    // ACK 超时兜底：pending 只靠 onAck 一次性匹配清理，设备"在线但不响应"
+    // 时 seq 会被永久占用（queryDeviceInfo 回调永不触发、seq 逐渐耗尽）。
+    m_ackTimer = new QTimer(this);
+    m_ackTimer->setInterval(1000);
+    connect(m_ackTimer, &QTimer::timeout, this, &DeviceManager::onAckTimeoutSweep);
+    m_ackTimer->start();
 }
 
 QList<LoraDevice *> DeviceManager::devices() const
@@ -119,6 +134,16 @@ void DeviceManager::onMessageReceived(ConnectionId id, const LoraMessage &msg)
     }
 
     dev->onAck(msg);
+}
+
+void DeviceManager::onAckTimeoutSweep()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (auto it = m_byConnection.constBegin(); it != m_byConnection.constEnd(); ++it) {
+        if (LoraDevice *dev = it.value()) {
+            dev->sweepPendingTimeouts(now, kPendingAckTimeoutMs);
+        }
+    }
 }
 
 /* ============================ 绑定 / 换绑 ============================ */

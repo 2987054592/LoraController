@@ -97,12 +97,17 @@ signals:
     void taskDone(qint64 taskId, DeviceId deviceId, quint8 chip, quint32 hits);
     void taskFailed(qint64 taskId, DeviceId deviceId, quint8 chip, int errorCode);
     void sessionChanged(qint64 sessionId, bool active);
+    void sessionEnded(qint64 sessionId, int status);   // 会话收尾（status 沿用 TaskState int 值）
 
 private:
     qint64 addTask(std::unique_ptr<AbstractTask> task);
     void beginSessionIfNeeded();
     void beginSession(const TaskTemplate &tpl);
     void endSessionIfIdle();
+    // 会话收尾的唯一路径：驻守清账（garrison.leave）只写在这里——自然结束与手动
+    // 停止都必须走本函数，避免"自然结束不 leave、stopSession 又被 active 早退
+    // 挡住"的永久驻守泄漏（驻守芯片此后被禁重点任务，只能重启进程恢复）。
+    void endSession(int status);
     void finishTask(qint64 taskId, TaskState state, int errorCode, quint32 hits);
     qint64 takeRunning(DeviceId deviceId, quint8 chip);
     void checkTimeouts();

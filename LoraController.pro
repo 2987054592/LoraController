@@ -33,6 +33,7 @@ SOURCES += \
     pagehelper.cpp \
     scandetectpage.cpp \
     scanpage.cpp \
+    sessionrecordbridge.cpp \
     taskdispatcher.cpp \
     taskmanager.cpp \
     templatechanneleditdialog.cpp \
@@ -81,6 +82,7 @@ HEADERS += \
     pagehelper.h \
     scandetectpage.h \
     scanpage.h \
+    sessionrecordbridge.h \
     taskdispatcher.h \
     taskmanager.h \
     tasks.h \

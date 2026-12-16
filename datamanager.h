@@ -27,6 +27,9 @@ public:
     // 打开双库（exe 旁 db/ 文件夹）并建表；任一失败返回 false。
     bool initialize(int poolSizePerDb = 4);
 
+    // 数据库是否可用（initialize 成功后为真；失败时 UI 需显式提示，落库会静默失败）
+    bool isReady() const { return m_ready; }
+
     // 按角色租借一个空闲连接（无空闲则新建）；归还后释放给他人使用。
     QSqlDatabase acquire(DbRole role);
     void release(const QSqlDatabase &db);
@@ -43,6 +46,7 @@ private:
     QString m_dataPath;             // loraData.db（数据域）
     QVector<QString> m_freeSys;     // 配置库空闲连接名
     QVector<QString> m_freeData;    // 数据库空闲连接名
+    bool m_ready = false;           // initialize 成功后置位
     QMutex m_mutex;
 };
 

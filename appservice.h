@@ -13,6 +13,7 @@
 class DeviceManager;
 class TcpManager;
 class TaskManager;
+class DataService;
 class ITaskParamSource;
 
 // UI 展示用的设备摘要：只读，不作为命令句柄。
@@ -46,9 +47,9 @@ class AppService : public QObject
     Q_OBJECT
 public:
     explicit AppService(DeviceManager *devices, TcpManager *tcp,
-                        TaskManager *tasks, QObject *parent = nullptr);
+                        TaskManager *tasks, DataService *data,
+                        QObject *parent = nullptr);
 
-    bool isRunning() const;
     int  deviceCount() const;
     QList<DeviceSummary> devices() const;
     // 全部在线设备的全部芯片（device_chip_item 候选过滤的"在线全集"来源）
@@ -77,8 +78,15 @@ public:
     // 参数源统一入口（唯一实现 DbParamSource：全部参数从 db 读）。
     // templateId：当前会话的模板；candidates：目标芯片（调用方给，来源只管参数）。
     // 按模板类型装载条目（Primary 混合下发：按 cr 位图分流两类任务）。
+    // 候选回填后统一校验"任一目标设备不在线即拒绝"（只校验 is_enable=1 的条目，
+    // TemplateService 装载时已过滤），失败原因经 error 透出给 UI。
     bool startTemplate(ITaskParamSource *src, qint64 templateId,
-                       const QList<ChipRef> &candidates);
+                       const QList<ChipRef> &candidates, QString *error = nullptr);
+
+    // 模板启动统一入口（自 DataService 迁入，数据层不再反向依赖任务门面）：
+    // 候选 = db 扫描条目登记的芯片；为空（重点/控守）用在线全集补齐。
+    // 返回模板 id（>0 成功；0 失败，失败原因经 error 透出）。
+    qint64 startTemplateById(qint64 templateId, QString *error = nullptr);
 
     // 芯片禁止任务策略：整体设置一批，UI 传入
     // {设备id, 芯片id, 该芯片禁止做的任务类型列表}。
@@ -113,12 +121,14 @@ signals:
     void taskDone(qint64 taskId, DeviceId id, quint8 chip, quint32 hits);
     void taskFailed(qint64 taskId, DeviceId id, quint8 chip, int errorCode);
     void sessionChanged(qint64 sessionId, bool active);
+    void sessionEnded(qint64 sessionId, int status);   // 会话收尾（转发 TaskManager，落库桥消费）
     void listenError(const QString &errorString);
 
 private:
     DeviceManager *m_devices = nullptr;   // 使用，不拥有
     TcpManager *m_tcp = nullptr;          // 使用，不拥有
     TaskManager *m_tasks = nullptr;       // 使用，不拥有
+    DataService *m_data = nullptr;        // 使用，不拥有（模板启动：候选/参数源）
 };
 
 #endif // APPSERVICE_H

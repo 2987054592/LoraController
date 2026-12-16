@@ -12,6 +12,7 @@
 class LoraDevice;
 class TcpService;
 class DeviceService;
+class QTimer;
 
 // 设备管理器：拥有 LoraDevice × N 与 DeviceService。
 // 负责连接→设备的创建/绑定/换绑、收包路由、对外设备用例门面。
@@ -69,12 +70,14 @@ private slots:
     void onClientConnected(ConnectionId id, const QString &peer);
     void onClientDisconnected(ConnectionId id);
     void onMessageReceived(ConnectionId id, const LoraMessage &msg);
+    void onAckTimeoutSweep();   // ACK 超时清扫（设备在线但不响应的兜底）
 
 private:
     void onDeviceBound(LoraDevice *dev);
 
     TcpService *m_service = nullptr;
     DeviceService *m_deviceService = nullptr;   // 拥有
+    QTimer *m_ackTimer = nullptr;               // 拥有：pending 超时清扫定时器
     QMap<ConnectionId, LoraDevice *> m_byConnection;
     QMap<DeviceId, LoraDevice *> m_byDeviceId;
 };
