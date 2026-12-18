@@ -209,7 +209,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_monitor ("
 // ---- template_guard_profile：控守策略（1:1 模板，宏观层）----
 //   is_auto_collect         是否自动采集（收包后落库）
 //   ac_time / ac_count      自动采集的时间窗（分钟）与采集次数阈值
-//   exec_times              收包轮数（0=无限坚守）
+//   exec_times              收包轮数（0=无限轮次）
 QStringLiteral("CREATE TABLE IF NOT EXISTS template_guard_profile ("
                "template_id INTEGER PRIMARY KEY,"
                "is_auto_collect INTEGER NOT NULL DEFAULT 0,"
@@ -280,6 +280,8 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS task_record ("
 // ================= 数据域 =================
 // 三张命中表同构（下位机命中帧 61B 的字段全量落库），差异只有 payload 列：
 //   guard_data / primary_monitor_data 多一列 payload（控守捕获、重点监测历史都要展示采集数据）。
+// 归属模型（2026-12-18 拍板，对齐 New）：命中表只挂 task_id，不冗余 template_id——
+//   模板/时间范围的归属解析统一走 task_record（会话注册表），命中表是纯数据。
 // 关联写入：同一任务内同设备同芯片同频点同 BW 的多次命中归并成一行：
 //   sf      = 位图 OR（bit0=SF5 … bit7=SF12）
 //   hit_count = 累加；first/last_capture_time = 首末捕获时间；cr/tag 取最新一次
@@ -289,15 +291,15 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS task_record ("
 //   freq_hz / bw       命中频点 / 带宽
 //   sf                 覆盖的 SF 集合位图
 //   cr/ldro/crc/header/iq   命中帧自带的 RX 参数（升级链的确认结果）
+//   size               发送方包长（命中帧 data_len；扫描段 0，仅 primary_monitor_data 落列）
 //   rssi / snr         信号强度 / 信噪比
 //   level              电平（dBm）：直接取下位机上报的 RSSI
 //   tag                命中帧 tag（IRQ 位图）
 //   frame_cnt          下位机累计命中帧数
-//   captured_at        最后捕获时间戳（ms）
+//   captured_at        最后捕获时间戳（ms，上位机时钟——固件 last_seen_ms 是开机毫秒不可直接用）
 QStringLiteral("CREATE TABLE IF NOT EXISTS scan_data ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                "task_id INTEGER NOT NULL DEFAULT -1,"
-               "template_id INTEGER NOT NULL DEFAULT -1,"
                "device_id INTEGER NOT NULL DEFAULT 0,"
                "chip INTEGER NOT NULL DEFAULT 0,"
                "freq_hz INTEGER NOT NULL DEFAULT 0,"
@@ -317,11 +319,10 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS scan_data ("
                "last_capture_time INTEGER NOT NULL DEFAULT 0,"
                "hit_count INTEGER NOT NULL DEFAULT 1)"),
 
-// ---- primary_monitor_data：重点扫描/重点监测命中（结构与 scan_data 相同，多一列 payload）----
+// ---- primary_monitor_data：重点扫描/重点监测命中（结构与 scan_data 相同，多 payload/size 两列）----
 QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_data ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                "task_id INTEGER NOT NULL DEFAULT -1,"
-               "template_id INTEGER NOT NULL DEFAULT -1,"
                "device_id INTEGER NOT NULL DEFAULT 0,"
                "chip INTEGER NOT NULL DEFAULT 0,"
                "freq_hz INTEGER NOT NULL DEFAULT 0,"
@@ -332,6 +333,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_data ("
                "crc INTEGER NOT NULL DEFAULT 0,"
                "header INTEGER NOT NULL DEFAULT 0,"
                "iq INTEGER NOT NULL DEFAULT 0,"
+               "size INTEGER NOT NULL DEFAULT 0,"
                "rssi INTEGER NOT NULL DEFAULT 0,"
                "snr INTEGER NOT NULL DEFAULT 0,"
                "level INTEGER NOT NULL DEFAULT 0,"
@@ -346,7 +348,6 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_data ("
 QStringLiteral("CREATE TABLE IF NOT EXISTS guard_data ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                "task_id INTEGER NOT NULL DEFAULT -1,"
-               "template_id INTEGER NOT NULL DEFAULT -1,"
                "device_id INTEGER NOT NULL DEFAULT 0,"
                "chip INTEGER NOT NULL DEFAULT 0,"
                "freq_hz INTEGER NOT NULL DEFAULT 0,"

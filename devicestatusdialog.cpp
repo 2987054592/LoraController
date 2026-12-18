@@ -96,8 +96,8 @@ QString phaseText(quint8 phase)
     switch (phase) {
     case 0:  return QStringLiteral("空闲");
     case 1:  return QStringLiteral("扫描");
-    case 2:  return QStringLiteral("控守");
-    case 3:  return QStringLiteral("坚守");
+    case 2:  return QStringLiteral("重点监测");
+    case 3:  return QStringLiteral("控守");
     case 4:  return QStringLiteral("发射");
     default: return QStringLiteral("未知");
     }

@@ -137,6 +137,7 @@ struct HitSummary {
     quint8 frameCnt = 0;
     // 升级分流依据（固件命中帧自带）
     quint8 kind = 0;        // 1=RX 成功（参数已确认）2=CAD 命中但 RX 超时（疑似，需遍历确认）
+    quint8 phase = 0;       // 来源阶段（命中帧自带）：1=SCAN 2=MONITOR 3=GUARD——落库路由按它分流
     quint8 dataLen = 0;     // 收到的负载长度（字节，0=未解析）
     QByteArray payload;     // 收到的原始负载（长度即 dataLen；kind=2 未解出帧时为空）
     quint16 sfBit = 0;      // SF 覆盖位图（仅数据表回读用：bit n = SF(n+5)；实时路径为 0）
@@ -165,6 +166,8 @@ struct MonitorHistoryRow {
     qint64  firstCaptureMs = 0;
     qint64  lastCaptureMs = 0;
     quint32 hitCount = 0;
+    int     dataType = 1;   // 数据来源（统一历史视图）：0=扫描 1=重点监测 2=控守
+    quint16 size = 0;       // 数据长度（发送方包长；重点监测=命中帧 data_len 确认值，扫描段恒 0）
     QByteArray payload;     // 采集数据（最近一次非空的原始负载，可能为空）
 };
 
@@ -209,7 +212,7 @@ struct ScanRequest {
     QVector<ScanBwGroup> groups; // 1..LORA_DYN_MAX_GROUP 组
 };
 
-/* 控守/坚守/重点扫描任务请求：单点 RX 参数。
+/* 重点监测/控守/重点扫描任务请求：单点 RX 参数。
  * crMask 只服务于上位机的"重点扫描"多步遍历（哪些 CR 需要试），不下发固件；
  * 每一步下发时把 cr 覆盖成当前游标对应的单值。 */
 struct RxTaskRequest {
@@ -225,7 +228,7 @@ struct RxTaskRequest {
     quint16 syncWord = 0x3444;
     quint8  crc = 1;
     quint8  pktLen = 0;
-    quint16 execTimes = 1;   // 控守必须 >0；坚守 0=无限
+    quint16 execTimes = 1;   // 重点监测必须 >0；控守 0=无限
 };
 
 /* 发射任务请求。 */
@@ -252,7 +255,7 @@ struct ScanLaunch {
     ScanRequest req;
     QList<ChipRef> candidates;
 };
-struct RxLaunch {            // 控守/坚守共用；具体类型由模板 type 决定
+struct RxLaunch {            // 重点监测/控守共用；具体类型由模板 type 决定
     RxTaskRequest req;
     QList<ChipRef> candidates;
 };

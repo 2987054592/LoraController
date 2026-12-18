@@ -63,16 +63,17 @@ void SessionRecordBridge::onHitReceived(const HitSummary &hit)
         return;   // 会话未落库或已结束：不归属任何会话
     }
 
-    // 按会话模板类型路由三张命中表。submit* 手动/升级会话的 templateType
-    // 为 Unknown（beginSessionIfNeeded 语义，表设计约定 template_id=-1），
-    // default 分支落 scan_data，与 task_record 表注释一致。
+    // 按命中帧 phase 路由三张命中表（1=SCAN 2=MONITOR 3=GUARD）——
+    // 逐条命中的真实来源，与当前会话类型解耦：手动 submitMonitorScan（会话类型
+    // Unknown）产生的 MONITOR 命中也能正确落 primary_monitor_data，不再错落 scan_data。
     RecordTableType table = RecordTableType::ScanData;
-    switch (m_apps->currentTemplateType()) {
-    case TemplateType::Primary: table = RecordTableType::MonitorData; break;
-    case TemplateType::DMRx:    table = RecordTableType::GuardData;   break;
-    default:                    table = RecordTableType::ScanData;    break;
+    switch (hit.phase) {
+    case 2:  table = RecordTableType::MonitorData; break;
+    case 3:  table = RecordTableType::GuardData;   break;
+    case 1:
+    default: table = RecordTableType::ScanData;    break;
     }
-    if (m_data->recordHit(table, m_recordId, m_apps->currentTemplateId(), hit, hit.payload)) {
+    if (m_data->recordHit(table, m_recordId, hit, hit.payload)) {
         ++m_hitCount;
     }
 }

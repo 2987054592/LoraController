@@ -3,9 +3,11 @@
 
 #include <QList>
 #include <QByteArray>
+#include <QDebug>
 #include <QStringList>
 #include <QVariant>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QSqlQuery>
 
 #include "loracommonstruct.h"
@@ -16,7 +18,7 @@
 //
 //   TaskRecordMapper   —— task_record（会话记录）
 //   ScanDataMapper     —— scan_data（盲扫命中）
-//   MonitorDataMapper  —— primary_monitor_data（重点扫描/监测命中）
+//   MonitorDataMapper  —— primary_monitor_data（重点扫描/重点监测命中）
 //   GuardDataMapper    —— guard_data（控守捕获，含 payload）
 //   TxDataMapper       —— tx_record（发射记录）
 //
@@ -145,6 +147,8 @@ inline QList<MonitorHistoryRow> readMonitorHistoryRows(QSqlQuery &q)
         r.firstCaptureMs = q.value(QStringLiteral("first_capture_time")).toLongLong();
         r.lastCaptureMs  = q.value(QStringLiteral("last_capture_time")).toLongLong();
         r.hitCount       = quint32(q.value(QStringLiteral("hit_count")).toUInt());
+        r.dataType       = q.value(QStringLiteral("dataType")).toInt();   // 统一视图：0=扫描 1=重点监测 2=控守
+        r.size           = quint16(q.value(QStringLiteral("size")).toUInt());
         r.payload        = q.value(QStringLiteral("payload")).toByteArray();   // 采集数据（可能为空）
         out.append(r);
     }
@@ -228,6 +232,23 @@ public:
         return out;
     }
 
+    // 模板 → 会话 id 集合（历史统一查询的归属解析：命中表只认 task_id）。
+    // 含进行中的会话（finished_at=0）——历史页要能边跑边看
+    QList<qint64> selectIdsByTemplate(qint64 templateId)
+    {
+        QList<qint64> out;
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("SELECT id FROM task_record WHERE template_id=:tpl"));
+        q.bindValue(QStringLiteral(":tpl"), templateId);
+        if (!q.exec()) {
+            return out;
+        }
+        while (q.next()) {
+            out.append(q.value(0).toLongLong());
+        }
+        return out;
+    }
+
 private:
     QSqlDatabase m_db;
 };
@@ -238,7 +259,8 @@ class ScanDataMapper
 public:
     explicit ScanDataMapper(const QSqlDatabase &db) : m_db(db) {}
 
-    bool upsertHit(qint64 taskId, qint64 templateId, const HitSummary &hit, qint64 capturedAtMs)
+    // 命中写入（task 键控：归属解析走 task_record，本表不冗余 template_id）
+    bool upsertHit(qint64 taskId, const HitSummary &hit, qint64 capturedAtMs)
     {
         const qint64 rowId = recorddetail::findMergeRowId(m_db, QStringLiteral("scan_data"),
                                                           taskId, hit);
@@ -255,13 +277,12 @@ public:
             return q.exec();
         }
         q.prepare(QStringLiteral(
-            "INSERT INTO scan_data (task_id, template_id, device_id, chip, freq_hz, bw, sf, "
+            "INSERT INTO scan_data (task_id, device_id, chip, freq_hz, bw, sf, "
             "cr, ldro, crc, header, iq, rssi, snr, level, tag, frame_cnt, "
             "first_capture_time, last_capture_time, hit_count) "
-            "VALUES (:task, :tpl, :dev, :chip, :freq, :bw, :sf, "
+            "VALUES (:task, :dev, :chip, :freq, :bw, :sf, "
             ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :level, :tag, :fc, :cap, :cap, 1)"));
         q.bindValue(QStringLiteral(":task"), taskId);
-        q.bindValue(QStringLiteral(":tpl"),  templateId);
         recorddetail::bindHit(q, hit);
         q.bindValue(QStringLiteral(":cap"),  capturedAtMs);
         return q.exec();
@@ -279,6 +300,24 @@ public:
         return recorddetail::readHits(q);
     }
 
+    // 删一组命中（同频同 BW 同 SF 的全部库行，按任务集合过滤；扫描行的解调参数列无意义）
+    bool removeGroupByTasks(quint32 freqHz, quint8 bw, quint16 sfBit,
+                            const QList<qint64> &taskIds)
+    {
+        QString sql = QStringLiteral(
+            "DELETE FROM scan_data WHERE freq_hz=:freq AND bw=:bw AND sf=:sf");
+        if (!taskIds.isEmpty()) {
+            sql += QStringLiteral(" AND task_id ") + recorddetail::inClause(taskIds, QStringLiteral("tid"));
+        }
+        QSqlQuery q(m_db);
+        q.prepare(sql);
+        q.bindValue(QStringLiteral(":freq"), qint64(freqHz));
+        q.bindValue(QStringLiteral(":bw"), int(bw));
+        q.bindValue(QStringLiteral(":sf"), int(sfBit));
+        recorddetail::bindInValues(q, taskIds, QStringLiteral("tid"));
+        return q.exec();
+    }
+
 private:
     QSqlDatabase m_db;
 };
@@ -289,7 +328,8 @@ class MonitorDataMapper
 public:
     explicit MonitorDataMapper(const QSqlDatabase &db) : m_db(db) {}
 
-    bool upsertHit(qint64 taskId, qint64 templateId, const HitSummary &hit, qint64 capturedAtMs)
+    // 命中写入（task 键控）。size 取命中帧 data_len（发送方包长确认值；扫描/CAD 命中为 0）
+    bool upsertHit(qint64 taskId, const HitSummary &hit, qint64 capturedAtMs)
     {
         const qint64 rowId = recorddetail::findMergeRowId(m_db,
                                                           QStringLiteral("primary_monitor_data"),
@@ -298,10 +338,11 @@ public:
         if (rowId > 0) {
             // rssi/level/snr 取"最近一次非 0"的上报值：命中帧的 rssi 只在 CAD 检出时填，
             // RX 确认命中带 0，直接覆盖会把 CAD 的电平冲成 0（历史页电平永远 0 的根因）。
-            // payload 同理，空载荷不覆盖已有载荷。
+            // payload 同理，空载荷不覆盖已有载荷；size 取最近非 0 的确认值。
             q.prepare(QStringLiteral(
                 "UPDATE primary_monitor_data SET sf=sf|:sf, cr=:cr, ldro=:ldro, crc=:crc, "
                 "header=:hd, iq=:iq, "
+                "size=CASE WHEN :size<>0 THEN :size ELSE size END, "
                 "rssi=CASE WHEN :rssi<>0 THEN :rssi ELSE rssi END, "
                 "snr=CASE WHEN :snr<>0 THEN :snr ELSE snr END, "
                 "level=CASE WHEN :level<>0 THEN :level ELSE level END, "
@@ -309,20 +350,21 @@ public:
                 "payload=CASE WHEN length(:pay)>0 THEN :pay ELSE payload END, "
                 "last_capture_time=:cap, hit_count=hit_count+1 WHERE id=:id"));
             recorddetail::bindHit(q, hit);
+            q.bindValue(QStringLiteral(":size"), int(hit.dataLen));
             q.bindValue(QStringLiteral(":pay"), hit.payload);
             q.bindValue(QStringLiteral(":cap"), capturedAtMs);
             q.bindValue(QStringLiteral(":id"), rowId);
             return q.exec();
         }
         q.prepare(QStringLiteral(
-            "INSERT INTO primary_monitor_data (task_id, template_id, device_id, chip, freq_hz, bw, sf, "
-            "cr, ldro, crc, header, iq, rssi, snr, level, tag, frame_cnt, payload, "
+            "INSERT INTO primary_monitor_data (task_id, device_id, chip, freq_hz, bw, sf, "
+            "cr, ldro, crc, header, iq, size, rssi, snr, level, tag, frame_cnt, payload, "
             "first_capture_time, last_capture_time, hit_count) "
-            "VALUES (:task, :tpl, :dev, :chip, :freq, :bw, :sf, "
-            ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :level, :tag, :fc, :pay, :cap, :cap, 1)"));
+            "VALUES (:task, :dev, :chip, :freq, :bw, :sf, "
+            ":cr, :ldro, :crc, :hd, :iq, :size, :rssi, :snr, :level, :tag, :fc, :pay, :cap, :cap, 1)"));
         q.bindValue(QStringLiteral(":task"), taskId);
-        q.bindValue(QStringLiteral(":tpl"),  templateId);
         recorddetail::bindHit(q, hit);
+        q.bindValue(QStringLiteral(":size"), int(hit.dataLen));
         q.bindValue(QStringLiteral(":pay"),  hit.payload);
         q.bindValue(QStringLiteral(":cap"),  capturedAtMs);
         return q.exec();
@@ -341,88 +383,20 @@ public:
         return recorddetail::readHits(q);
     }
 
-    // 按模板的历史记录总数（分页条算页数用，不拉数据）。
-    // 与列表查询同一去重口径：同频同 BW 同 SF 的多条命中算一条。
-    // taskIds 非空时只算这些任务写的行（任务搜索页勾选后的过滤）
-    int countByTemplate(qint64 templateId, const QList<qint64> &taskIds)
-    {
-        QString where = QStringLiteral("WHERE template_id=:tpl");
-        if (!taskIds.isEmpty()) {
-            where += QStringLiteral(" AND task_id ") + recorddetail::inClause(taskIds, QStringLiteral("tid"));
-        }
-
-        QSqlQuery q(m_db);
-        q.prepare(QStringLiteral(
-            "SELECT COUNT(*) FROM (SELECT 1 FROM primary_monitor_data %1 "
-            "GROUP BY freq_hz, bw, sf)").arg(where));
-        q.bindValue(QStringLiteral(":tpl"), templateId);
-        recorddetail::bindInValues(q, taskIds, QStringLiteral("tid"));
-        if (!q.exec() || !q.next())
-            return 0;
-        return q.value(0).toInt();
-    }
-
-    // 按模板取一页历史记录：分页由 SQL 完成，UI 不再缓存全量结果。
-    // 去重：同频同 BW 同 SF 的多次命中（不同会话各写一行）合成一行——
-    // 次数取和、首末捕获取最早/最新、电平与解调参数取最新值（MAX 近似"最近"）。
-    // 采集数据取该组里"最近一次非空载荷"（相关子查询，按最后捕获时间倒序取第一条）。
-    // 排序固定为"最后捕获时间倒序"，保证翻页结果稳定（id 兜底同时间戳）。
-    // taskIds 非空时只统计这些任务的行（去重范围跟着缩小）
-    QList<MonitorHistoryRow> selectPageByTemplate(qint64 templateId, int offset, int limit,
-                                                  const QList<qint64> &taskIds)
-    {
-        QString where = QStringLiteral("WHERE template_id=:tpl");
-        QString taskCond;               // 主查询用 :tidN
-        QString payloadCond;            // 子查询用 :pidN（同名占位符重复出现有驱动差异，分开更稳）
-        if (!taskIds.isEmpty()) {
-            taskCond = QStringLiteral(" AND task_id ") + recorddetail::inClause(taskIds, QStringLiteral("tid"));
-            payloadCond = QStringLiteral(" AND p.task_id ") + recorddetail::inClause(taskIds, QStringLiteral("pid"));
-            where += taskCond;
-        }
-
-        QSqlQuery q(m_db);
-        q.prepare(QStringLiteral(
-            "SELECT MAX(d.id) AS id, MAX(d.device_id) AS device_id, MAX(d.chip) AS chip, "
-            "d.freq_hz, d.bw, d.sf, MAX(d.cr) AS cr, MAX(d.ldro) AS ldro, MAX(d.crc) AS crc, "
-            "MAX(d.header) AS header, MAX(d.iq) AS iq, MAX(d.rssi) AS rssi, MAX(d.snr) AS snr, "
-            "MAX(d.level) AS level, MAX(d.tag) AS tag, SUM(d.frame_cnt) AS frame_cnt, "
-            "MIN(d.first_capture_time) AS first_capture_time, "
-            "MAX(d.last_capture_time) AS last_capture_time, SUM(d.hit_count) AS hit_count, "
-            "(SELECT p.payload FROM primary_monitor_data p "
-            "WHERE p.template_id=:tpl AND p.freq_hz=d.freq_hz AND p.bw=d.bw AND p.sf=d.sf "
-            "%1 AND length(p.payload)>0 "
-            "ORDER BY p.last_capture_time DESC, p.id DESC LIMIT 1) AS payload "
-            "FROM primary_monitor_data d %2 "
-            "GROUP BY d.freq_hz, d.bw, d.sf "
-            "ORDER BY last_capture_time DESC, id DESC "
-            "LIMIT %3 OFFSET %4")
-            .arg(payloadCond)
-            .arg(where)
-            .arg(qMax(0, limit))
-            .arg(qMax(0, offset)));
-        q.bindValue(QStringLiteral(":tpl"), templateId);
-        recorddetail::bindInValues(q, taskIds, QStringLiteral("tid"));
-        recorddetail::bindInValues(q, taskIds, QStringLiteral("pid"));
-        if (!q.exec())
-            return {};
-        return recorddetail::readMonitorHistoryRows(q);
-    }
-
     // 删一组历史记录（列表一行 = 同频同 BW 同 SF 的全部库行）。
-    // taskIds 非空时只删这些任务的行，别把没勾选的任务一起删掉
-    bool removeGroupByTemplate(qint64 templateId, quint32 freqHz, quint8 bw, quint16 sfBit,
-                               const QList<qint64> &taskIds)
+    // 按 taskIds 过滤（命中表 task 键控，模板/时间归属由 task_record 解析，本表不冗余）；
+    // taskIds 为空等于"不加任务过滤"，调用方（DataService）保证已解析出会话集合。
+    bool removeGroupByTasks(quint32 freqHz, quint8 bw, quint16 sfBit,
+                            const QList<qint64> &taskIds)
     {
         QString sql = QStringLiteral(
-            "DELETE FROM primary_monitor_data WHERE template_id=:tpl AND freq_hz=:freq "
-            "AND bw=:bw AND sf=:sf");
+            "DELETE FROM primary_monitor_data WHERE freq_hz=:freq AND bw=:bw AND sf=:sf");
         if (!taskIds.isEmpty()) {
             sql += QStringLiteral(" AND task_id ") + recorddetail::inClause(taskIds, QStringLiteral("tid"));
         }
 
         QSqlQuery q(m_db);
         q.prepare(sql);
-        q.bindValue(QStringLiteral(":tpl"), templateId);
         q.bindValue(QStringLiteral(":freq"), qint64(freqHz));
         q.bindValue(QStringLiteral(":bw"), int(bw));
         q.bindValue(QStringLiteral(":sf"), int(sfBit));
@@ -440,7 +414,7 @@ class GuardDataMapper
 public:
     explicit GuardDataMapper(const QSqlDatabase &db) : m_db(db) {}
 
-    bool upsertHit(qint64 taskId, qint64 templateId, const HitSummary &hit,
+    bool upsertHit(qint64 taskId, const HitSummary &hit,
                    const QByteArray &payload, qint64 capturedAtMs)
     {
         const qint64 rowId = recorddetail::findMergeRowId(m_db, QStringLiteral("guard_data"),
@@ -458,13 +432,12 @@ public:
             return q.exec();
         }
         q.prepare(QStringLiteral(
-            "INSERT INTO guard_data (task_id, template_id, device_id, chip, freq_hz, bw, sf, "
+            "INSERT INTO guard_data (task_id, device_id, chip, freq_hz, bw, sf, "
             "cr, ldro, crc, header, iq, rssi, snr, level, tag, frame_cnt, payload, "
             "first_capture_time, last_capture_time, hit_count) "
-            "VALUES (:task, :tpl, :dev, :chip, :freq, :bw, :sf, "
+            "VALUES (:task, :dev, :chip, :freq, :bw, :sf, "
             ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :level, :tag, :fc, :pay, :cap, :cap, 1)"));
         q.bindValue(QStringLiteral(":task"), taskId);
-        q.bindValue(QStringLiteral(":tpl"),  templateId);
         recorddetail::bindHit(q, hit);
         q.bindValue(QStringLiteral(":pay"),  payload);
         q.bindValue(QStringLiteral(":cap"),  capturedAtMs);
@@ -481,6 +454,24 @@ public:
         if (!q.exec())
             return {};
         return recorddetail::readHits(q);
+    }
+
+    // 删一组控守捕获（同频同 BW 同 SF 的全部库行，按任务集合过滤）
+    bool removeGroupByTasks(quint32 freqHz, quint8 bw, quint16 sfBit,
+                            const QList<qint64> &taskIds)
+    {
+        QString sql = QStringLiteral(
+            "DELETE FROM guard_data WHERE freq_hz=:freq AND bw=:bw AND sf=:sf");
+        if (!taskIds.isEmpty()) {
+            sql += QStringLiteral(" AND task_id ") + recorddetail::inClause(taskIds, QStringLiteral("tid"));
+        }
+        QSqlQuery q(m_db);
+        q.prepare(sql);
+        q.bindValue(QStringLiteral(":freq"), qint64(freqHz));
+        q.bindValue(QStringLiteral(":bw"), int(bw));
+        q.bindValue(QStringLiteral(":sf"), int(sfBit));
+        recorddetail::bindInValues(q, taskIds, QStringLiteral("tid"));
+        return q.exec();
     }
 
 private:
@@ -516,6 +507,154 @@ public:
     }
 
 private:
+    QSqlDatabase m_db;
+};
+
+// ================= HistoryMapper：历史统一查询（跨三张命中表的只读视图） =================
+// 对齐 New ScanDataTableHelper::queryAllHistoryDetail（APQLoraDBHelper.cpp:2894-2960）
+// 的 UNION ALL 形态：三张命中表各自 GROUP BY (freq_hz, bw, sf) 后拼接，dataType 区分——
+//   scan_data → 0（扫描行：解调参数命中帧本就不带，UI 按 dataType 显示 "-"）
+//   primary_monitor_data → 1（重点监测）    guard_data → 2（控守）
+// 归属过滤只用 taskIds（命中表 task 键控）；"模板/时间范围 → 会话集合"的解析
+// 在 DataService 层经 task_record 完成，本 mapper 不认识模板。
+// 分页由外层包装完成（UNION 内层不能直接 LIMIT 翻页）。
+// 层级说明：本 mapper 跨表只读，独立于"一 mapper 一表"的写规则；写仍各归各表 mapper。
+class HistoryMapper
+{
+public:
+    explicit HistoryMapper(const QSqlDatabase &db) : m_db(db) {}
+
+    // 统一计数：与列表同一去重口径（同频同 BW 同 SF 算一条），条数算页数用
+    int count(const QList<qint64> &taskIds) const
+    {
+        QList<qint64> bindValues;
+        QSqlQuery q(m_db);
+        if (!q.prepare(QStringLiteral("SELECT COUNT(*) FROM (%1)").arg(unionSql(taskIds, &bindValues)))) {
+            // prepare 失败时 stmt 无效，exec 会误报 "Parameter count mismatch"，
+            // 真实错误在这里才看得到——必须单独告警
+            qWarning() << "[HistoryMapper] count prepare 失败:" << q.lastError().text();
+            return 0;
+        }
+        bindAll(q, bindValues);
+        if (!q.exec()) {
+            qWarning() << "[HistoryMapper] count 失败:" << q.lastError().text()
+                       << "| 绑定值个数:" << q.boundValues().count();
+            return 0;
+        }
+        if (!q.next()) {
+            return 0;   // 空结果集（COUNT(*) 恒有一行，这里只是防御）
+        }
+        return q.value(0).toInt();
+    }
+
+    // 统一分页：外层 ORDER BY + LIMIT/OFFSET；排序固定"最后捕获倒序"（id 兜底稳定翻页）
+    QList<MonitorHistoryRow> selectPage(int offset, int limit,
+                                        const QList<qint64> &taskIds) const
+    {
+        QList<qint64> bindValues;
+        QSqlQuery q(m_db);
+        QString sql = QStringLiteral("SELECT * FROM (%1)").arg(unionSql(taskIds, &bindValues));
+        sql += QStringLiteral(" ORDER BY last_capture_time DESC, id DESC LIMIT %1 OFFSET %2")
+                   .arg(qMax(0, limit)).arg(qMax(0, offset));
+        if (!q.prepare(sql)) {
+            qWarning() << "[HistoryMapper] selectPage prepare 失败:" << q.lastError().text();
+            return {};
+        }
+        bindAll(q, bindValues);
+        if (!q.exec()) {
+            qWarning() << "[HistoryMapper] selectPage 失败:" << q.lastError().text()
+                       << "| 绑定值个数:" << q.boundValues().count();
+            return {};
+        }
+        return recorddetail::readMonitorHistoryRows(q);
+    }
+
+private:
+    // ============ 绑定机制说明（2026-12-18 实测教训） ============
+    // 全部用位置占位符（?），SQL 字符串与绑定值严格按出现顺序同步生成。
+    // 不用命名占位符的原因：QSQLITE 在 exec 时校验"语句参数个数 == 绑定值个数"，
+    // 命名方案下三段占位符集合不同（扫描段没有 payload 子查询），多余绑定值
+    // 触发 "Parameter count mismatch"，整个查询静默失败——Python 模拟（sqlite3
+    // 忽略多余命名参数）查得通、Qt 里查不出来，两边行为不一致最难排查。
+
+    // task 过滤：AND <alias>.task_id IN (?,?,...)；值按出现顺序追加进 values
+    static QString idIn(const QList<qint64> &taskIds, QList<qint64> *values,
+                        const QString &alias)
+    {
+        if (taskIds.isEmpty()) {
+            return QString();
+        }
+        QStringList marks;
+        for (int i = 0; i < taskIds.size(); ++i) {
+            marks.append(QStringLiteral("?"));
+            values->append(taskIds.at(i));
+        }
+        return QStringLiteral(" AND %1.task_id IN (%2)").arg(alias, marks.join(','));
+    }
+
+    // 最近一次非空载荷子查询（重点监测/控守段用；扫描段无载荷概念，段外直接给 NULL）
+    // 注意结尾必须带空格：后面直接拼 "FROM ..."，少空格会拼出 "payloadFROM" 导致语法错误
+    static QString payloadSub(const QString &table, const QList<qint64> &taskIds,
+                              QList<qint64> *values)
+    {
+        return QStringLiteral(
+            "(SELECT p.payload FROM %1 p WHERE p.freq_hz=d.freq_hz AND p.bw=d.bw "
+            "AND p.sf=d.sf%2 AND length(p.payload)>0 "
+            "ORDER BY p.last_capture_time DESC, p.id DESC LIMIT 1) AS payload ")
+            .arg(table, idIn(taskIds, values, QStringLiteral("p")));
+    }
+
+    // 单段查询。三段列清单必须完全一致：
+    //   size 只有 primary_monitor_data 有列 → 其余两段用字面量 0 占位；
+    //   payload 扫描段为 NULL；
+    //   解调参数列（cr/crc/iq/header）三表都有，照常带出——扫描行是否显示
+    //   由 UI 按 dataType 决定（对齐 New"数据层带全套、界面选择显示"）。
+    QString segmentSql(const QString &table, int dataType,
+                       const QList<qint64> &taskIds, QList<qint64> *values) const
+    {
+        const QString sizeExpr = (dataType == 1) ? QStringLiteral("MAX(d.size)")
+                                                 : QStringLiteral("0");
+        QString sql = QStringLiteral(
+            "SELECT MAX(d.id) AS id, MAX(d.device_id) AS device_id, MAX(d.chip) AS chip, "
+            "d.freq_hz, d.bw, d.sf, "
+            "MAX(d.level) AS level, SUM(d.hit_count) AS hit_count, "
+            "MAX(d.frame_cnt) AS frame_cnt, "
+            "MIN(d.first_capture_time) AS first_capture_time, "
+            "MAX(d.last_capture_time) AS last_capture_time, "
+            "MAX(d.cr) AS cr, MAX(d.ldro) AS ldro, MAX(d.crc) AS crc, "
+            "MAX(d.header) AS header, MAX(d.iq) AS iq, %1 AS size, "
+            "%2 AS dataType, ").arg(sizeExpr, QString::number(dataType));
+
+        // 载荷子查询在 SELECT 列表里：它的 ? 先出现，绑定值先收集
+        if (dataType == 0) {
+            sql += QStringLiteral("NULL AS payload ");       // 扫描行无载荷概念
+        } else {
+            sql += payloadSub(table, taskIds, values);
+        }
+
+        // WHERE 的 ? 后出现，绑定值后收集——与 SQL 里 ? 的物理顺序严格一致
+        sql += QStringLiteral("FROM %1 d WHERE 1=1%2 GROUP BY d.freq_hz, d.bw, d.sf")
+                   .arg(table, idIn(taskIds, values, QStringLiteral("d")));
+        return sql;
+    }
+
+    QString unionSql(const QList<qint64> &taskIds, QList<qint64> *values) const
+    {
+        return segmentSql(QStringLiteral("scan_data"), 0, taskIds, values)
+             + QStringLiteral("\nUNION ALL\n")
+             + segmentSql(QStringLiteral("primary_monitor_data"), 1, taskIds, values)
+             + QStringLiteral("\nUNION ALL\n")
+             + segmentSql(QStringLiteral("guard_data"), 2, taskIds, values);
+    }
+
+    // 位置绑定：按下标绑，参数个数与 values 个数由构造保证相等
+    static void bindAll(QSqlQuery &q, const QList<qint64> &values)
+    {
+        for (int i = 0; i < values.size(); ++i) {
+            q.bindValue(i, values.at(i));
+        }
+    }
+
     QSqlDatabase m_db;
 };
 

@@ -22,7 +22,7 @@ public:
     virtual bool sendTx(DeviceId id, const TxRequest &req,
                         std::function<void(bool ok, int errorCode)> cb = nullptr) = 0;
 
-    // scan/控守/坚守 共用 STOP_REQ；Tx 单独走 TX_STOP_REQ。
+    // 扫描/重点监测/控守 共用 STOP_REQ；Tx 单独走 TX_STOP_REQ。
     virtual bool stop(DeviceId id, quint8 chip) = 0;
     virtual bool stopTx(DeviceId id, quint8 chip) = 0;
 };

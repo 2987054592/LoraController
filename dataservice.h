@@ -89,26 +89,26 @@ public:
                          TemplateType type, qint64 startedAtMs);
     bool finishSession(qint64 recordId, qint64 finishedAtMs,
                        int status, const QString &summary);
-    // 命中落库：表类型由上游明确；templateId 冗余落库，避免后续按模板查询时跨表。
-    // recordId 是 task_record.id（会话记录 id）——DB 的 task_id 列存的即它，
-    // 形参由 taskId 更名以消歧（旧名让人误以为是 TaskManager 的内存 taskId）。
-    bool recordHit(RecordTableType table, qint64 recordId, qint64 templateId,
+    // 命中落库：表类型由上游按命中帧 phase 决定（1=SCAN 2=MONITOR 3=GUARD，
+    // 见 SessionRecordBridge）；recordId 是 task_record.id（会话记录 id）——
+    // DB 的 task_id 列存的即它，形参由 taskId 更名以消歧（旧名让人误以为是
+    // TaskManager 的内存 taskId）。命中表 task 键控，不冗余 template_id。
+    bool recordHit(RecordTableType table, qint64 recordId,
                    const HitSummary &hit, const QByteArray &payload = QByteArray());
 
     // ---- 任务记录查询（task_record，任务搜索页按启动时间筛选）----
     // templateId<=0 表示不限模板；返回"最近启动在前"的倒序列表
     QList<TaskRecordInfo> taskRecords(qint64 fromMs, qint64 toMs, qint64 templateId = -1) const;
 
-    // ---- 命中历史查询（primary_monitor_data，按模板分页；分页由 SQL 完成）----
-    // 列表按"同频同 BW 同 SF"去重，删除也按这组键整组删。
-    // taskIds 非空时只保留这些任务（task_record.id）的行；空列表在 SQL 层等于"不过滤"，
-    // 但 UI 侧（历史记录页）要求至少勾一个任务才查，因此实际调用不会传空
+    // ---- 命中历史查询（三表统一视图：scan/monitor/guard，dataType 区分，SQL 在 HistoryMapper）----
+    // 归属解析在本类完成：taskIds 为空时按 templateId 从 task_record 取该模板全部会话
+    // （含进行中）；非空时用调用方勾选的会话集合。列表按"同频同 BW 同 SF"去重。
     int monitorHistoryCount(qint64 templateId,
                             const QList<qint64> &taskIds = QList<qint64>()) const;
     QList<MonitorHistoryRow> monitorHistoryPage(qint64 templateId, int offset, int limit,
                                                 const QList<qint64> &taskIds = QList<qint64>()) const;
-    bool removeMonitorHistoryGroup(qint64 templateId, quint32 freqHz, quint8 bw, quint16 sfBit,
-                                   const QList<qint64> &taskIds = QList<qint64>());
+    bool removeMonitorHistoryGroup(quint32 freqHz, quint8 bw, quint16 sfBit,
+                                   const QList<qint64> &taskIds, int dataType);
 
     // 数据库是否可用（初始化失败时落库静默失败，UI 需要显式提示）
     bool isDbAvailable() const;

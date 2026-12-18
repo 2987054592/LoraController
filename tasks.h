@@ -112,7 +112,7 @@ private:
     int m_cursor = 0;           // 当前步索引（0..m_crList.size()-1）
 };
 
-// 控守任务：参数是单点 RX 配置。
+// 重点监测任务：参数是单点 RX 配置。
 class MonitorTask : public AbstractTask
 {
 public:
@@ -140,7 +140,7 @@ private:
     RxTaskRequest m_req;
 };
 
-// 坚守任务：单点 RX 配置；execTimes=0 表示无限。
+// 控守任务：单点 RX 配置；execTimes=0 表示无限。
 class GuardTask : public AbstractTask
 {
 public:

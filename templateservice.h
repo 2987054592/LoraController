@@ -99,7 +99,7 @@ struct TemplateGuardProfile {
     bool    isAutoCollect = false;  // 是否自动采集
     quint32 acTimeMin = 0;
     quint32 acCount = 0;
-    quint16 execTimes = 0;          // 0=无限坚守
+    quint16 execTimes = 0;          // 0=无限轮次（控守常驻）
 };
 
 // 控守条目（template_guard）：完整固定参数，不遍历；也是"直达控守"的基底参数。

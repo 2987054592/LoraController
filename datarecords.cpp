@@ -5,7 +5,8 @@
 
 /* 数据域子 Service：业务编排归 Service（租借/归还连接），SQL 全部在 recordmappers.h。
  * 各方法模式统一：租借连接 → 构造 Mapper → 调用 → 归还连接。
- * 每个 Service 只碰自己那张表，不做跨表查询；template_id 由调用方传入并冗余落库。 */
+ * 每个 Service 只碰自己那张表；命中表 task 键控（不冗余 template_id），
+ * 模板/时间归属统一由 task_record 解析（DataService 层做），历史统一查询走 HistoryMapper。 */
 
 /* ================= TaskRecordService ================= */
 
@@ -58,6 +59,22 @@ QList<TaskRecordInfo> TaskRecordService::list(qint64 fromMs, qint64 toMs, qint64
     return out;
 }
 
+// 模板 → 会话 id 集合（历史统一查询的归属解析：命中表只认 task_id，
+// "这个模板有哪些会话"只有 task_record 知道）
+QList<qint64> TaskRecordService::taskIdsForTemplate(qint64 templateId) const
+{
+    QList<qint64> out;
+    QSqlDatabase db = m_dm->acquire(DbRole::Data);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return out;
+    }
+    TaskRecordMapper mapper(db);
+    out = mapper.selectIdsByTemplate(templateId);
+    m_dm->release(db);
+    return out;
+}
+
 /* ================= ScanDataService ================= */
 
 ScanDataService::ScanDataService(DataManager *dm, QObject *parent)
@@ -66,7 +83,7 @@ ScanDataService::ScanDataService(DataManager *dm, QObject *parent)
 {
 }
 
-bool ScanDataService::addHit(qint64 taskId, qint64 templateId, const HitSummary &hit,
+bool ScanDataService::addHit(qint64 taskId, const HitSummary &hit,
                              qint64 capturedAtMs)
 {
     QSqlDatabase db = m_dm->acquire(DbRole::Data);
@@ -75,7 +92,7 @@ bool ScanDataService::addHit(qint64 taskId, qint64 templateId, const HitSummary 
         return false;
     }
     ScanDataMapper mapper(db);
-    const bool ok = mapper.upsertHit(taskId, templateId, hit, capturedAtMs);
+    const bool ok = mapper.upsertHit(taskId, hit, capturedAtMs);
     m_dm->release(db);
     return ok;
 }
@@ -102,7 +119,7 @@ MonitorDataService::MonitorDataService(DataManager *dm, QObject *parent)
 {
 }
 
-bool MonitorDataService::addHit(qint64 taskId, qint64 templateId, const HitSummary &hit,
+bool MonitorDataService::addHit(qint64 taskId, const HitSummary &hit,
                                 qint64 capturedAtMs)
 {
     QSqlDatabase db = m_dm->acquire(DbRole::Data);
@@ -111,7 +128,7 @@ bool MonitorDataService::addHit(qint64 taskId, qint64 templateId, const HitSumma
         return false;
     }
     MonitorDataMapper mapper(db);
-    const bool ok = mapper.upsertHit(taskId, templateId, hit, capturedAtMs);
+    const bool ok = mapper.upsertHit(taskId, hit, capturedAtMs);
     m_dm->release(db);
     return ok;
 }
@@ -130,22 +147,21 @@ QList<HitSummary> MonitorDataService::hitsForTask(qint64 taskId) const
     return out;
 }
 
-int MonitorDataService::historyCountByTemplate(qint64 templateId, const QList<qint64> &taskIds) const
+int MonitorDataService::historyCount(const QList<qint64> &taskIds) const
 {
     QSqlDatabase db = m_dm->acquire(DbRole::Data);
     if (!db.isValid() || !db.isOpen()) {
         m_dm->release(db);
         return 0;
     }
-    MonitorDataMapper mapper(db);
-    const int count = mapper.countByTemplate(templateId, taskIds);
+    HistoryMapper mapper(db);
+    const int count = mapper.count(taskIds);
     m_dm->release(db);
     return count;
 }
 
-QList<MonitorHistoryRow> MonitorDataService::historyPageByTemplate(qint64 templateId, int offset,
-                                                                   int limit,
-                                                                   const QList<qint64> &taskIds) const
+QList<MonitorHistoryRow> MonitorDataService::historyPage(int offset, int limit,
+                                                         const QList<qint64> &taskIds) const
 {
     QList<MonitorHistoryRow> out;
     QSqlDatabase db = m_dm->acquire(DbRole::Data);
@@ -153,23 +169,28 @@ QList<MonitorHistoryRow> MonitorDataService::historyPageByTemplate(qint64 templa
         m_dm->release(db);
         return out;
     }
-    MonitorDataMapper mapper(db);
-    out = mapper.selectPageByTemplate(templateId, offset, limit, taskIds);
+    HistoryMapper mapper(db);
+    out = mapper.selectPage(offset, limit, taskIds);
     m_dm->release(db);
     return out;
 }
 
-bool MonitorDataService::removeHistoryGroup(qint64 templateId, quint32 freqHz,
-                                            quint8 bw, quint16 sfBit,
-                                            const QList<qint64> &taskIds)
+// 删一组历史记录：按 dataType 分表（0=扫描 1=重点监测 2=控守），键为同频同 BW 同 SF。
+// 归属过滤只按 taskIds（模板/时间 → 会话集合的解析在 DataService/task_record 完成）。
+bool MonitorDataService::removeHistoryGroup(quint32 freqHz, quint8 bw, quint16 sfBit,
+                                            const QList<qint64> &taskIds, int dataType)
 {
     QSqlDatabase db = m_dm->acquire(DbRole::Data);
     if (!db.isValid() || !db.isOpen()) {
         m_dm->release(db);
         return false;
     }
-    MonitorDataMapper mapper(db);
-    const bool ok = mapper.removeGroupByTemplate(templateId, freqHz, bw, sfBit, taskIds);
+    bool ok = false;
+    switch (dataType) {
+    case 0:  { ScanDataMapper mapper(db);    ok = mapper.removeGroupByTasks(freqHz, bw, sfBit, taskIds); break; }
+    case 2:  { GuardDataMapper mapper(db);   ok = mapper.removeGroupByTasks(freqHz, bw, sfBit, taskIds); break; }
+    default: { MonitorDataMapper mapper(db); ok = mapper.removeGroupByTasks(freqHz, bw, sfBit, taskIds); break; }
+    }
     m_dm->release(db);
     return ok;
 }
@@ -182,7 +203,7 @@ GuardDataService::GuardDataService(DataManager *dm, QObject *parent)
 {
 }
 
-bool GuardDataService::addCapture(qint64 taskId, qint64 templateId, const HitSummary &hit,
+bool GuardDataService::addCapture(qint64 taskId, const HitSummary &hit,
                                   const QByteArray &payload, qint64 capturedAtMs)
 {
     QSqlDatabase db = m_dm->acquire(DbRole::Data);
@@ -191,7 +212,7 @@ bool GuardDataService::addCapture(qint64 taskId, qint64 templateId, const HitSum
         return false;
     }
     GuardDataMapper mapper(db);
-    const bool ok = mapper.upsertHit(taskId, templateId, hit, payload, capturedAtMs);
+    const bool ok = mapper.upsertHit(taskId, hit, payload, capturedAtMs);
     m_dm->release(db);
     return ok;
 }

@@ -68,6 +68,16 @@ QString headerText(bool header)
     return header ? QStringLiteral("隐式") : QStringLiteral("显式");
 }
 
+// 数据类型文本（统一历史视图的来源标识）
+QString typeText(int dataType)
+{
+    switch (dataType) {
+    case 0:  return QStringLiteral("扫描");
+    case 1:  return QStringLiteral("重点监测");
+    default: return QStringLiteral("控守");
+    }
+}
+
 } // namespace
 
 QString templatemonitorhistorymodel::payloadText(const QByteArray &payload)
@@ -103,7 +113,11 @@ QVariant templatemonitorhistorymodel::data(const QModelIndex &index, int role) c
     const monitorHistoryRow &row = m_rows.at(index.row());
 
     if (role == Qt::DisplayRole) {
+        // 扫描行（dataType=0）不解调，同步头/网络/可选头/检测次数均无意义 → 显示 "-"
+        //（对齐 New signal_model 的展示规则：数据层带全套，界面按来源选择性显示）
+        const bool isScan = (row.dataType == 0);
         switch (index.column()) {
+        case DataTypeColumn:      return typeText(row.dataType);
         case FreqColumn:          return QString::number(row.freq_hz / 1000000.0, 'f', 3) + " MHz";
         case BwColumn:            return bwText(row.bw);
         case SfColumn:            return sfText(row.sf_bit);
@@ -111,10 +125,14 @@ QVariant templatemonitorhistorymodel::data(const QModelIndex &index, int role) c
         case FirstCaptureColumn:  return formatCaptureTime(row.first_capture_time);
         case LastCaptureColumn:   return formatCaptureTime(row.last_capture_time);
         case CaptureCountColumn:  return row.hit_count;
-        case DetectCountColumn:   return row.detect_count;
-        case SyncWordColumn:      return syncText(row.sync_word);
-        case NetworkColumn:       return networkText(row);
-        case HeaderColumn:        return headerText(row.header);
+        case DetectCountColumn:   return isScan ? QVariant(QStringLiteral("-"))
+                                                : QVariant(row.detect_count);
+        case SyncWordColumn:      return isScan ? QVariant(QStringLiteral("-"))
+                                                : QVariant(syncText(row.sync_word));
+        case NetworkColumn:       return isScan ? QVariant(QStringLiteral("-"))
+                                                : QVariant(networkText(row));
+        case HeaderColumn:        return isScan ? QVariant(QStringLiteral("-"))
+                                                : QVariant(headerText(row.header));
         default:                  return QVariant();
         }
     }
@@ -138,6 +156,7 @@ QVariant templatemonitorhistorymodel::headerData(int section, Qt::Orientation or
         return QVariant();
 
     switch (section) {
+    case DataTypeColumn:     return "数据类型";
     case FreqColumn:         return "频率";
     case BwColumn:           return "带宽";
     case SfColumn:           return "SF";

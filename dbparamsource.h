@@ -120,7 +120,7 @@ public:
     }
 
     // 场景 3：is_enable=1 控守条目 → GuardTask（固定完整参数，不遍历）
-    // 收包轮数取自 template_guard_profile（0=无限坚守）；同步字取模板级。
+    // 收包轮数取自 template_guard_profile（0=无限轮次）；同步字取模板级。
     QList<RxLaunch> guardLaunches(qint64 templateId) override
     {
         QList<RxLaunch> out;
@@ -151,12 +151,12 @@ public:
         return req;
     }
 
-    // 场景 5：命中确认 → 控守（固定参数，默认无限坚守）
+    // 场景 5：命中确认 → 控守（固定参数，默认无限轮次）
     RxTaskRequest guardBase(qint64 templateId) override
     {
         RxTaskRequest req;
         req.pktLen = 255;
-        req.execTimes = 0;                       // 0=无限坚守，直到用户停止
+        req.execTimes = 0;                       // 0=无限轮次，直到用户停止
         req.syncWord = templateSyncWord(templateId);
         return req;
     }
@@ -242,7 +242,7 @@ private:
         req.syncWord  = syncWord;               // 同步字为模板级
         req.header    = it.header ? 1 : 0;
         req.iq        = it.iqReverse ? 1 : 0;
-        req.execTimes = execTimes;      // 0=无限坚守（来自 template_guard_profile）
+        req.execTimes = execTimes;      // 0=无限轮次（来自 template_guard_profile）
         return req;
     }
 

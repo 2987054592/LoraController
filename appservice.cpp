@@ -83,7 +83,8 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
                 s.lastSeenMs = hit.last_seen_ms;
                 s.frameCnt = hit.frame_cnt;
                 s.kind = hit.kind;       // 1=真命中 2=疑似（升级链据此决定固定任务/遍历任务）
-                s.dataLen = hit.data_len; // 实际负载长度（升级时作为 pktLen）
+                s.phase = hit.phase;     // 来源阶段：1=SCAN 2=MONITOR 3=GUARD（落库路由按它分流）
+                s.dataLen = hit.data_len; // 实际负载长度（=发送方包长确认值，落库进 size 列）
                 // 原始负载：data 是定长缓冲，只取前 data_len 字节；
                 // kind=2（CAD 命中但 RX 超时）没解出帧，data_len=0，负载留空。
                 if (hit.data_len > 0) {

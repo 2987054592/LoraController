@@ -151,7 +151,7 @@ void KeyMonitorPage::onOperationClicked(int row, const commonoperation &operatio
     }
 }
 
-/* 控守采集：基底只补模板级字段（同步字/无限坚守），命中已确认的解调参数由 applyHit
+/* 控守采集：基底只补模板级字段（同步字/无限轮次），命中已确认的解调参数由 applyHit
  * 统一覆盖；候选沿用当前全部在线芯片，与扫描→控守升级的组装规则一致。 */
 void KeyMonitorPage::guardCapture(int row)
 {
@@ -167,7 +167,7 @@ void KeyMonitorPage::guardCapture(int row)
     if (m_dataService && m_dataService->paramSource()) {
         base = m_dataService->paramSource()->guardBase(m_appService->currentTemplateId());
     } else {
-        base.execTimes = 0;             // 无参数源时至少保证是坚守
+        base.execTimes = 0;             // 无参数源时至少保证是控守
     }
 
     HitSummary hit;

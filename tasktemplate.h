@@ -4,7 +4,7 @@
 #include <QString>
 
 // 模板类型（任务调度机制.md §2.3）：只决定"开局派什么任务"。
-// 对外三选一：扫描 / 重点监测 / 控守（坚守由 TxTask 单独承载）。
+// 对外三选一：扫描 / 重点监测 / 控守（与固件 phase、历史 dataType 同一口径）。
 enum class TemplateType {
     Scan = 0,     // 扫描 → ScanTask
     Primary,      // 重点监测 → MonitorTask

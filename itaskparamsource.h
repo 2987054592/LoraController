@@ -39,7 +39,7 @@ inline RxTaskRequest applyHit(RxTaskRequest base, const HitSummary &hit) {
 //     （monitorLaunches(templateId)                  cr 位图单位条目 → N 个 MonitorTask 固定参数）
 //  3. 控守开局     guardLaunches(templateId)           is_enable=1 条目 → N 个 GuardTask（固定参数，不遍历）
 //  4. 扫描→检测升级 monitorScanBase(templateId)    返回模板级基底（sync_word + 安全默认），不查条目
-//  5. 检测→控守升级 guardBase(templateId)          返回模板级基底（sync_word + 无限坚守），不查条目
+//  5. 检测→控守升级 guardBase(templateId)          返回模板级基底（sync_word + 无限轮次），不查条目
 // 说明：命中帧自带 freq/sf/bw/cr/ldro/crc/header/iq 与 data_len，升级参数以 hit 为准；
 //       基底只补命中帧缺失的模板级字段（sync_word），避免"取到无关条目的同步字/长度"。
 //

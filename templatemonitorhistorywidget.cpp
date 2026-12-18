@@ -24,10 +24,10 @@ TemplateMonitorHistoryWidget::TemplateMonitorHistoryWidget(DataService *service,
     ui->setupUi(this);
     initTable();
     initPageHelper();
-    // 左侧任务搜索页：先给模板 id 再给服务（服务一到位就按当前条件查一次，
-    // 省掉"先按不限模板查一遍、再按模板重查一遍"的重复查询）。
+    // 左侧任务搜索页：不限模板（-1）——统一历史视图要能勾选扫描/重点监测/控守会话，
+    // 按模板过滤会让这些会话根本进不了列表（2026-12-18 用户反馈修正）。
     // 用户勾选任务后拿到 id 集合，再按这些 id 过滤右侧历史表
-    ui->taskSearchPage->setTemplateId(m_templateId);
+    ui->taskSearchPage->setTemplateId(-1);
     ui->taskSearchPage->setService(m_service);
     connect(ui->taskSearchPage, &TaskSearchPage::tasksChecked,
             this, [this](const QList<qint64> &taskIds) {
@@ -46,9 +46,10 @@ TemplateMonitorHistoryWidget::~TemplateMonitorHistoryWidget()
 void TemplateMonitorHistoryWidget::setTemplateId(qint64 templateId)
 {
     m_templateId = templateId;
-    // 任务列表跟着模板走；换模板后原来勾选的任务都不属于新模板，过滤条件一并清掉
+    // 任务列表保持"不限模板"（统一历史视图）；换模板只清勾选集，
+    // 原来勾选的任务数据不再属于新模板的"添加到模板"语境
     m_taskIds.clear();
-    ui->taskSearchPage->setTemplateId(templateId);
+    ui->taskSearchPage->setTemplateId(-1);
 }
 
 /* 历史记录表：11 列数据（SF 列按位图聚合成 "6/7/8" 这样的一行），末尾再挂一列操作按钮 */
@@ -118,6 +119,7 @@ monitorHistoryRow TemplateMonitorHistoryWidget::toViewRow(const MonitorHistoryRo
 {
     monitorHistoryRow view;
     view.id                 = row.id;
+    view.dataType           = row.dataType;
     view.freq_hz            = row.freqHz;
     view.bw                 = row.bw;
     view.sf_bit             = row.sfBit;
@@ -129,6 +131,7 @@ monitorHistoryRow TemplateMonitorHistoryWidget::toViewRow(const MonitorHistoryRo
     view.sync_word          = m_syncWord;
     view.header             = headerFor(row);
     view.cr                 = row.cr;
+    view.size               = row.size;
     view.crc                = row.crc;
     view.iq                 = row.iq;
     view.payload            = row.payload;      // 采集数据：右侧面板直接展示原始载荷
@@ -213,14 +216,24 @@ void TemplateMonitorHistoryWidget::addToTemplate(int row)
             break;
         }
     }
-    // CR 库里是单值 1..4，条目是位图：只试命中时确认的那一个 CR
-    item.crMask = (record->cr >= 1 && record->cr <= 4)
-            ? quint8(1u << (record->cr - 1))
-            : quint8(0x0F);
+
+    if (record->dataType == 0) {
+        // 扫描行导入：只有频点/带宽/SF，解调参数未知 → 待遍历条目
+        //（模板启动时该条目建 MonitorScanTask，任务内逐 CR 试收确认）
+        item.historyType = 0;
+        item.crMask = 0x0F;                 // 4 个 CR 全试
+        item.size = 255;                    // 扫描不带 size；确认后由升级链回填
+    } else {
+        // 重点监测/控守行导入：参数已确认（命中帧实测）→ 固定监测，只试命中的那一个 CR
+        item.historyType = 1;
+        item.crMask = (record->cr >= 1 && record->cr <= 4)
+                ? quint8(1u << (record->cr - 1))
+                : quint8(0x0F);
+        item.size = record->size ? record->size : quint16(255);
+    }
     item.crcEnable = record->crc != 0;
     item.iqReverse = record->iq != 0;
     item.header = record->header != 0;
-    item.historyType = 1;                   // 1=重点导入
 
     // 全量替换语义：先取回已有条目，追加后整体落库
     QList<TemplateMonitorItem> items = m_service->loadMonitorItems(m_templateId, true);
@@ -242,8 +255,9 @@ void TemplateMonitorHistoryWidget::deleteRow(int row)
         return;
     }
 
-    if (!m_service->removeMonitorHistoryGroup(m_templateId, record->freq_hz,
-                                              record->bw, record->sf_bit, m_taskIds)) {
+    if (!m_service->removeMonitorHistoryGroup(record->freq_hz, record->bw,
+                                              record->sf_bit, m_taskIds,
+                                              record->dataType)) {
         return;
     }
     // 删掉的可能正好是当前页最后一行，总条数变了页数会跟着缩一页，重查一次即可

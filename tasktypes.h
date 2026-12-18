@@ -5,12 +5,13 @@
 #include <QList>
 #include <QtGlobal>
 
-// 对外任务：scan、重点扫描、控守、坚守四类；Tx 为扩展能力。
+// 对外任务：扫描、重点扫描、重点监测、控守四类；Tx 为扩展能力。
+// 对外口径与模板三选一（扫描 / 重点监测 / 控守）一致，固件 phase 同此口径。
 enum class TaskType {
     Scan = 0,
     MonitorScan, // 重点扫描：freq/sf/bw 固定，任务内 4 CR 游标遍历确认 RX 参数
-    Monitor,     // 控守（重点监测确认后的持续监听）
-    Guard,       // 坚守
+    Monitor,     // 重点监测（确认后的持续监听）
+    Guard,       // 控守
     Tx,
     Unknown
 };
@@ -46,10 +47,10 @@ enum TaskError {
 
 inline QString taskTypeName(TaskType type) {
     switch (type) {
-    case TaskType::Scan:        return QStringLiteral("scan");
+    case TaskType::Scan:        return QStringLiteral("扫描");
     case TaskType::MonitorScan: return QStringLiteral("重点扫描");
-    case TaskType::Monitor:     return QStringLiteral("控守");
-    case TaskType::Guard:       return QStringLiteral("坚守");
+    case TaskType::Monitor:     return QStringLiteral("重点监测");
+    case TaskType::Guard:       return QStringLiteral("控守");
     case TaskType::Tx:          return QStringLiteral("发射");
     default:                    return QStringLiteral("未知");
     }

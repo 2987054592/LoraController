@@ -203,17 +203,17 @@ bool DataService::finishSession(qint64 recordId, qint64 finishedAtMs,
     return m_taskRecordService->finish(recordId, finishedAtMs, status, summary);
 }
 
-bool DataService::recordHit(RecordTableType table, qint64 recordId, qint64 templateId,
+bool DataService::recordHit(RecordTableType table, qint64 recordId,
                             const HitSummary &hit, const QByteArray &payload)
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     switch (table) {
     case RecordTableType::ScanData:
-        return m_scanDataService->addHit(recordId, templateId, hit, now);
+        return m_scanDataService->addHit(recordId, hit, now);
     case RecordTableType::MonitorData:
-        return m_monitorDataService->addHit(recordId, templateId, hit, now);
+        return m_monitorDataService->addHit(recordId, hit, now);
     case RecordTableType::GuardData:
-        return m_guardDataService->addCapture(recordId, templateId, hit, payload, now);
+        return m_guardDataService->addCapture(recordId, hit, payload, now);
     }
     return false;
 }
@@ -225,22 +225,40 @@ QList<TaskRecordInfo> DataService::taskRecords(qint64 fromMs, qint64 toMs, qint6
     return m_taskRecordService->list(fromMs, toMs, templateId);
 }
 
-// ---- 命中历史查询（按模板分页，SQL 里 LIMIT/OFFSET）----
+// ---- 命中历史查询（三表统一视图；归属：模板/时间 → task_record → taskIds）----
+
+// 归属解析：调用方勾选了会话就用勾选集合，否则按模板取全部会话（含进行中）
+static QList<qint64> resolveTaskIds(TaskRecordService *records,
+                                    qint64 templateId, const QList<qint64> &taskIds)
+{
+    if (!taskIds.isEmpty()) {
+        return taskIds;
+    }
+    return (templateId > 0 && records) ? records->taskIdsForTemplate(templateId)
+                                       : QList<qint64>();
+}
 
 int DataService::monitorHistoryCount(qint64 templateId, const QList<qint64> &taskIds) const
 {
-    return m_monitorDataService->historyCountByTemplate(templateId, taskIds);
+    const QList<qint64> ids = resolveTaskIds(m_taskRecordService, templateId, taskIds);
+    if (ids.isEmpty()) {
+        return 0;
+    }
+    return m_monitorDataService->historyCount(ids);
 }
 
 QList<MonitorHistoryRow> DataService::monitorHistoryPage(qint64 templateId, int offset, int limit,
                                                          const QList<qint64> &taskIds) const
 {
-    return m_monitorDataService->historyPageByTemplate(templateId, offset, limit, taskIds);
+    const QList<qint64> ids = resolveTaskIds(m_taskRecordService, templateId, taskIds);
+    if (ids.isEmpty()) {
+        return {};
+    }
+    return m_monitorDataService->historyPage(offset, limit, ids);
 }
 
-bool DataService::removeMonitorHistoryGroup(qint64 templateId, quint32 freqHz,
-                                            quint8 bw, quint16 sfBit,
-                                            const QList<qint64> &taskIds)
+bool DataService::removeMonitorHistoryGroup(quint32 freqHz, quint8 bw, quint16 sfBit,
+                                            const QList<qint64> &taskIds, int dataType)
 {
-    return m_monitorDataService->removeHistoryGroup(templateId, freqHz, bw, sfBit, taskIds);
+    return m_monitorDataService->removeHistoryGroup(freqHz, bw, sfBit, taskIds, dataType);
 }
