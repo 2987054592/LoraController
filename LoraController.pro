@@ -20,11 +20,13 @@ SOURCES += \
     datamanager.cpp \
     datarecords.cpp \
     dataservice.cpp \
+    daterangeedit.cpp \
     devicemanager.cpp \
     deviceservice.cpp \
     devicestatusdialog.cpp \
     guardcapturepage.cpp \
     keymonitorpage.cpp \
+    keymonitormodel.cpp \
     loradevice.cpp \
     lorascanmodel.cpp \
     main.cpp \
@@ -36,11 +38,21 @@ SOURCES += \
     sessionrecordbridge.cpp \
     taskdispatcher.cpp \
     taskmanager.cpp \
+    tasksearchpage.cpp \
     templatechanneleditdialog.cpp \
     templatechannelmodel.cpp \
     templatecreatedialog.cpp \
     templateeditdialog.cpp \
+    templateguardwidget.cpp \
     templatemanagedialog.cpp \
+    templatemonitoradddialog.cpp \
+    templatemonitoraddedmodel.cpp \
+    templatemonitoraddedwidget.cpp \
+    templatemonitordatabasewidget.cpp \
+    templatemonitorhistorydetaildialog.cpp \
+    templatemonitorhistorymodel.cpp \
+    templatemonitorhistorywidget.cpp \
+    templatemonitorwidget.cpp \
     templatemodel.cpp \
     templatescanwidget.cpp \
     templateservice.cpp \
@@ -61,6 +73,7 @@ HEADERS += \
     datamanager.h \
     datarecords.h \
     dataservice.h \
+    daterangeedit.h \
     devicemanager.h \
     deviceservice.h \
     devicestatusdialog.h \
@@ -73,6 +86,7 @@ HEADERS += \
     recordmappers.h \
     templatemapper.h \
     keymonitorpage.h \
+    keymonitormodel.h \
     loracommonstruct.h \
     loradevice.h \
     lorapayload.h \
@@ -85,6 +99,7 @@ HEADERS += \
     sessionrecordbridge.h \
     taskdispatcher.h \
     taskmanager.h \
+    tasksearchpage.h \
     tasks.h \
     tasktemplate.h \
     tasktypes.h \
@@ -92,7 +107,16 @@ HEADERS += \
     templatechannelmodel.h \
     templatecreatedialog.h \
     templateeditdialog.h \
+    templateguardwidget.h \
     templatemanagedialog.h \
+    templatemonitoradddialog.h \
+    templatemonitoraddedmodel.h \
+    templatemonitoraddedwidget.h \
+    templatemonitordatabasewidget.h \
+    templatemonitorhistorydetaildialog.h \
+    templatemonitorhistorymodel.h \
+    templatemonitorhistorywidget.h \
+    templatemonitorwidget.h \
     templatemodel.h \
     templatescanwidget.h \
     templateservice.h \
@@ -104,6 +128,7 @@ HEADERS += \
 
 FORMS += \
     basedialog.ui \
+    daterangeedit.ui \
     devicestatusdialog.ui \
     guardcapturepage.ui \
     keymonitorpage.ui \
@@ -112,10 +137,18 @@ FORMS += \
     pagehelper.ui \
     scandetectpage.ui \
     scanpage.ui \
+    tasksearchpage.ui \
     templatechanneleditdialog.ui \
     templatecreatedialog.ui \
     templateeditdialog.ui \
+    templateguardwidget.ui \
     templatemanagedialog.ui \
+    templatemonitoradddialog.ui \
+    templatemonitoraddedwidget.ui \
+    templatemonitordatabasewidget.ui \
+    templatemonitorhistorydetaildialog.ui \
+    templatemonitorhistorywidget.ui \
+    templatemonitorwidget.ui \
     templatescanwidget.ui
 
 RESOURCES += \

@@ -2,6 +2,7 @@
 #define LORACOMMONSTRUCT_H
 #include <qglobal.h>
 #include <QByteArray>
+#include <QString>
 #include <QVector>
 #include <variant>
 
@@ -137,7 +138,47 @@ struct HitSummary {
     // 升级分流依据（固件命中帧自带）
     quint8 kind = 0;        // 1=RX 成功（参数已确认）2=CAD 命中但 RX 超时（疑似，需遍历确认）
     quint8 dataLen = 0;     // 收到的负载长度（字节，0=未解析）
+    QByteArray payload;     // 收到的原始负载（长度即 dataLen；kind=2 未解出帧时为空）
     quint16 sfBit = 0;      // SF 覆盖位图（仅数据表回读用：bit n = SF(n+5)；实时路径为 0）
+};
+
+// 命中历史行：primary_monitor_data 的整行回读（数据层返回给 UI 的列表行）。
+// 比 HitSummary 多带 id（删除定位）、首末捕获时间与 hit_count（历史列表要展示的字段）。
+// 表里没有的展示项（同步字/网络）不在此结构，由上层按模板信息另行注入。
+struct MonitorHistoryRow {
+    qint64  id = -1;
+    DeviceId deviceId = 0;
+    quint8  chip = 0;
+    quint32 freqHz = 0;
+    quint8  bw = 0;
+    quint16 sfBit = 0;      // bit n = SF(n+5)
+    quint8  cr = 0;
+    quint8  ldro = 0;
+    quint8  crc = 0;
+    quint8  header = 0;
+    quint8  iq = 0;
+    qint16  rssi = 0;
+    qint8   snr = 0;
+    qint16  level = 0;
+    quint16 tag = 0;
+    quint32 frameCnt = 0;
+    qint64  firstCaptureMs = 0;
+    qint64  lastCaptureMs = 0;
+    quint32 hitCount = 0;
+    QByteArray payload;     // 采集数据（最近一次非空的原始负载，可能为空）
+};
+
+// 任务/会话记录行：task_record 的整行回读（任务搜索页按启动时间筛选用）。
+// template_name 是启动时的模板名快照，模板后来改名也不影响历史记录。
+struct TaskRecordInfo {
+    qint64  id = -1;
+    qint64  templateId = -1;
+    QString templateName;
+    int     templateType = 0;       // 0=Scan 1=Primary 2=DMRx
+    qint64  startedAtMs = 0;        // 会话开始时间戳
+    qint64  finishedAtMs = 0;       // 会话结束时间戳（0=进行中）
+    int     status = 0;             // 会话状态（TaskState 的 int 值）
+    QString summary;                // 会话汇总文本
 };
 
 struct TaskSummary {

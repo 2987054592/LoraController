@@ -75,9 +75,8 @@
  <customwidgets>
   <customwidget>
    <class>ScanPage</class>
-   <extends>QTabWidget</extends>
+   <extends>QWidget</extends>
    <header>scanpage.h</header>
-   <container>1</container>
   </customwidget>
   <customwidget>
    <class>NavWidget</class>

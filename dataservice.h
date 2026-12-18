@@ -64,6 +64,13 @@ public:
     QList<TemplateMonitorItem> loadMonitorItems(qint64 templateId, bool all);
     QList<TemplateGuardItem> loadGuardItems(qint64 templateId, bool all);
 
+    // ---- 重点监测"已添加"页（分页在 SQL 里做，UI 只拿当前页）----
+    int monitorItemCount(qint64 templateId) const;
+    QList<TemplateMonitorItem> monitorItemPage(qint64 templateId,
+                                               int offset, int limit) const;
+    bool setMonitorItemEnabled(qint64 id, bool on);
+    bool removeMonitorItem(qint64 id);
+
     // 在线芯片全集：当前在线设备的全部芯片（UI 在线表展示用，与模板无关）。
     // 数据层不依赖设备层：来源由组合根注入（AppService::allOnlineChips）。
     QList<ChipRef> onlineChips() const;
@@ -87,6 +94,21 @@ public:
     // 形参由 taskId 更名以消歧（旧名让人误以为是 TaskManager 的内存 taskId）。
     bool recordHit(RecordTableType table, qint64 recordId, qint64 templateId,
                    const HitSummary &hit, const QByteArray &payload = QByteArray());
+
+    // ---- 任务记录查询（task_record，任务搜索页按启动时间筛选）----
+    // templateId<=0 表示不限模板；返回"最近启动在前"的倒序列表
+    QList<TaskRecordInfo> taskRecords(qint64 fromMs, qint64 toMs, qint64 templateId = -1) const;
+
+    // ---- 命中历史查询（primary_monitor_data，按模板分页；分页由 SQL 完成）----
+    // 列表按"同频同 BW 同 SF"去重，删除也按这组键整组删。
+    // taskIds 非空时只保留这些任务（task_record.id）的行；空列表在 SQL 层等于"不过滤"，
+    // 但 UI 侧（历史记录页）要求至少勾一个任务才查，因此实际调用不会传空
+    int monitorHistoryCount(qint64 templateId,
+                            const QList<qint64> &taskIds = QList<qint64>()) const;
+    QList<MonitorHistoryRow> monitorHistoryPage(qint64 templateId, int offset, int limit,
+                                                const QList<qint64> &taskIds = QList<qint64>()) const;
+    bool removeMonitorHistoryGroup(qint64 templateId, quint32 freqHz, quint8 bw, quint16 sfBit,
+                                   const QList<qint64> &taskIds = QList<qint64>());
 
     // 数据库是否可用（初始化失败时落库静默失败，UI 需要显式提示）
     bool isDbAvailable() const;

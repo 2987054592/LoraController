@@ -10,7 +10,7 @@ QToolButton {
 QTabBar::tab {
     font-size: 12pt;
     min-height: 28px;
-    min-width: 120px;   /* 每个页签的最小宽度，保证文字完整 */
+    min-width: 180px;   /* 每个页签的最小宽度，保证 6 字标题（如"历史检测记录"）完整显示 */
     padding: 6px 28px;  /* 加宽左右内边距 */
 }
 

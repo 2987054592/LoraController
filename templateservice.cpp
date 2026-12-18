@@ -380,6 +380,59 @@ QList<TemplateMonitorItem> TemplateService::loadMonitorItems(qint64 templateId, 
     return out;
 }
 
+int TemplateService::monitorItemCount(qint64 templateId)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return 0;
+    }
+    TemplateMapper mapper(db);
+    const int count = mapper.countMonitorItems(templateId);
+    m_dm->release(db);
+    return count;
+}
+
+QList<TemplateMonitorItem> TemplateService::monitorItemPage(qint64 templateId,
+                                                            int offset, int limit)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return {};
+    }
+    TemplateMapper mapper(db);
+    const QList<TemplateMonitorItem> out = mapper.selectMonitorPage(templateId, offset, limit);
+    m_dm->release(db);
+    return out;
+}
+
+bool TemplateService::setMonitorItemEnabled(qint64 id, bool on)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    const bool ok = mapper.updateMonitorItemEnabled(id, on);
+    m_dm->release(db);
+    return ok;
+}
+
+bool TemplateService::removeMonitorItem(qint64 id)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    const bool ok = mapper.deleteMonitorItem(id);
+    m_dm->release(db);
+    return ok;
+}
+
 bool TemplateService::saveGuardItems(qint64 templateId,
                                      const QList<TemplateGuardItem> &items,
                                      bool clearWhenEmpty)

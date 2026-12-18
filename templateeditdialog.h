@@ -6,6 +6,8 @@
 
 class DataService;
 class QShowEvent;
+class TemplateGuardWidget;
+class TemplateMonitorWidget;
 class TemplateScanWidget;
 
 QT_BEGIN_NAMESPACE
@@ -16,8 +18,8 @@ QT_END_NAMESPACE
 
 // 编辑模板弹窗：顶部是模板身份（名称 / 类型 / 三个按钮），下方按类型切页：
 //   扫描     → TemplateScanWidget（策略 + 在线表 + 历史表）
-//   重点监测 → 占位空页（待实现）
-//   控守     → 占位空页（待实现）
+//   重点监测 → TemplateMonitorWidget（策略 + 三个页签面板）
+//   控守     → TemplateGuardWidget
 // 弹窗本身只管身份落库与页面切换，各类型页面的参数读写由各自 widget 负责。
 class TemplateEditDialog : public BaseDialog
 {
@@ -56,6 +58,8 @@ private:
     DataService *m_service = nullptr;
     qint64 m_templateId = 0;
     TemplateScanWidget *m_scanWidget = nullptr;
+    TemplateMonitorWidget *m_monitorWidget = nullptr;
+    TemplateGuardWidget *m_guardWidget = nullptr;
 };
 
 #endif // TEMPLATEEDITDIALOG_H

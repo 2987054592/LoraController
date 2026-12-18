@@ -120,6 +120,29 @@ QList<TemplateGuardItem> DataService::loadGuardItems(qint64 templateId, bool all
     return m_templateService->loadGuardItems(templateId, all);
 }
 
+// ---- 重点监测"已添加"页 ----
+
+int DataService::monitorItemCount(qint64 templateId) const
+{
+    return m_templateService->monitorItemCount(templateId);
+}
+
+QList<TemplateMonitorItem> DataService::monitorItemPage(qint64 templateId,
+                                                        int offset, int limit) const
+{
+    return m_templateService->monitorItemPage(templateId, offset, limit);
+}
+
+bool DataService::setMonitorItemEnabled(qint64 id, bool on)
+{
+    return m_templateService->setMonitorItemEnabled(id, on);
+}
+
+bool DataService::removeMonitorItem(qint64 id)
+{
+    return m_templateService->removeMonitorItem(id);
+}
+
 // ---- 候选芯片 ----
 
 QList<ChipRef> DataService::onlineChips() const
@@ -193,4 +216,31 @@ bool DataService::recordHit(RecordTableType table, qint64 recordId, qint64 templ
         return m_guardDataService->addCapture(recordId, templateId, hit, payload, now);
     }
     return false;
+}
+
+// ---- 任务记录查询（按启动时间筛选，任务搜索页用）----
+
+QList<TaskRecordInfo> DataService::taskRecords(qint64 fromMs, qint64 toMs, qint64 templateId) const
+{
+    return m_taskRecordService->list(fromMs, toMs, templateId);
+}
+
+// ---- 命中历史查询（按模板分页，SQL 里 LIMIT/OFFSET）----
+
+int DataService::monitorHistoryCount(qint64 templateId, const QList<qint64> &taskIds) const
+{
+    return m_monitorDataService->historyCountByTemplate(templateId, taskIds);
+}
+
+QList<MonitorHistoryRow> DataService::monitorHistoryPage(qint64 templateId, int offset, int limit,
+                                                         const QList<qint64> &taskIds) const
+{
+    return m_monitorDataService->historyPageByTemplate(templateId, offset, limit, taskIds);
+}
+
+bool DataService::removeMonitorHistoryGroup(qint64 templateId, quint32 freqHz,
+                                            quint8 bw, quint16 sfBit,
+                                            const QList<qint64> &taskIds)
+{
+    return m_monitorDataService->removeHistoryGroup(templateId, freqHz, bw, sfBit, taskIds);
 }

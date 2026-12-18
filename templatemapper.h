@@ -249,10 +249,11 @@ public:
         q.prepare(QStringLiteral(
             "INSERT INTO template_monitor ("
             "template_id, is_enable, freq_hz, sf, bw, cr, size, "
-            "iq_reverse, crc_enable, header, history_type, history_id) "
+            "iq_reverse, crc_enable, header, history_type, history_id, created_at) "
             "VALUES ("
             ":tid, :en, :freq, :sf, :bw, :cr, :size, "
-            ":iq, :crc, :hd, :ht, :hid)"));
+            ":iq, :crc, :hd, :ht, :hid, :created)"));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();   // 落库时间在 Mapper 生成
         for (const TemplateMonitorItem &it : items) {
             q.bindValue(QStringLiteral(":tid"), it.templateId);
             q.bindValue(QStringLiteral(":en"), it.isEnable ? 1 : 0);
@@ -266,6 +267,8 @@ public:
             q.bindValue(QStringLiteral(":hd"), it.header ? 1 : 0);
             q.bindValue(QStringLiteral(":ht"), int(it.historyType));
             q.bindValue(QStringLiteral(":hid"), it.historyId);
+            // 已有时间就沿用（全量替换重存时不该把添加时间刷成当前时间）
+            q.bindValue(QStringLiteral(":created"), it.createdAt > 0 ? it.createdAt : now);
             if (!q.exec())
                 return false;
         }
@@ -281,26 +284,61 @@ public:
             + (all ? QString() : QStringLiteral(" AND is_enable=1"));
         q.prepare(sql);
         q.bindValue(QStringLiteral(":id"), templateId);
-        if (q.exec()) {
-            while (q.next()) {
-                TemplateMonitorItem it;
-                it.id = q.value(QStringLiteral("id")).toLongLong();
-                it.templateId = templateId;
-                it.isEnable = q.value(QStringLiteral("is_enable")).toInt() != 0;
-                it.freqHz = q.value(QStringLiteral("freq_hz")).toUInt();
-                it.sf = quint8(q.value(QStringLiteral("sf")).toUInt());
-                it.bw = quint8(q.value(QStringLiteral("bw")).toUInt());
-                it.crMask = quint8(q.value(QStringLiteral("cr")).toUInt());
-                it.size = quint16(q.value(QStringLiteral("size")).toUInt());
-                it.iqReverse = q.value(QStringLiteral("iq_reverse")).toInt() != 0;
-                it.crcEnable = q.value(QStringLiteral("crc_enable")).toInt() != 0;
-                it.header = q.value(QStringLiteral("header")).toInt() != 0;
-                it.historyType = qint8(q.value(QStringLiteral("history_type")).toInt());
-                it.historyId = q.value(QStringLiteral("history_id")).toLongLong();
-                out.append(it);
-            }
-        }
+        if (q.exec())
+            out = readMonitorItems(q);
         return out;
+    }
+
+    // 按模板统计条目数（"已添加"页算总页数用）
+    int countMonitorItems(qint64 templateId)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "SELECT COUNT(*) FROM template_monitor WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (!q.exec() || !q.next())
+            return 0;
+        return q.value(0).toInt();
+    }
+
+    // 按模板取一页条目：分页由 SQL 完成，UI 不缓存全量结果。
+    // 排序固定为"添加时间倒序"，保证翻页结果稳定（id 兜底同一时刻写入的多行）。
+    QList<TemplateMonitorItem> selectMonitorPage(qint64 templateId, int offset, int limit)
+    {
+        QList<TemplateMonitorItem> out;
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "SELECT * FROM template_monitor WHERE template_id=:id "
+            "ORDER BY created_at DESC, id DESC "
+            "LIMIT %1 OFFSET %2").arg(qMax(0, limit)).arg(qMax(0, offset)));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (q.exec())
+            out = readMonitorItems(q);
+        return out;
+    }
+
+    // 按主键改启用态：勾选是单行变更，不必整表重存
+    bool updateMonitorItemEnabled(qint64 id, bool on)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "UPDATE template_monitor SET is_enable=:en WHERE id=:id"));
+        q.bindValue(QStringLiteral(":en"), on ? 1 : 0);
+        q.bindValue(QStringLiteral(":id"), id);
+        if (!q.exec())
+            return false;
+        return q.numRowsAffected() > 0;
+    }
+
+    // 按主键删单条（操作列的"删除"）
+    bool deleteMonitorItem(qint64 id)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("DELETE FROM template_monitor WHERE id=:id"));
+        q.bindValue(QStringLiteral(":id"), id);
+        if (!q.exec())
+            return false;
+        return q.numRowsAffected() > 0;
     }
 
     // ---- 重点扫描策略（template_monitor_profile，1:1）----
@@ -453,6 +491,31 @@ public:
     }
 
 private:
+    // 结果集 → 重点扫描条目行（selectMonitorItems / selectMonitorPage 共用）
+    static QList<TemplateMonitorItem> readMonitorItems(QSqlQuery &q)
+    {
+        QList<TemplateMonitorItem> out;
+        while (q.next()) {
+            TemplateMonitorItem it;
+            it.id = q.value(QStringLiteral("id")).toLongLong();
+            it.templateId = q.value(QStringLiteral("template_id")).toLongLong();
+            it.isEnable = q.value(QStringLiteral("is_enable")).toInt() != 0;
+            it.freqHz = q.value(QStringLiteral("freq_hz")).toUInt();
+            it.sf = quint8(q.value(QStringLiteral("sf")).toUInt());
+            it.bw = quint8(q.value(QStringLiteral("bw")).toUInt());
+            it.crMask = quint8(q.value(QStringLiteral("cr")).toUInt());
+            it.size = quint16(q.value(QStringLiteral("size")).toUInt());
+            it.iqReverse = q.value(QStringLiteral("iq_reverse")).toInt() != 0;
+            it.crcEnable = q.value(QStringLiteral("crc_enable")).toInt() != 0;
+            it.header = q.value(QStringLiteral("header")).toInt() != 0;
+            it.historyType = qint8(q.value(QStringLiteral("history_type")).toInt());
+            it.historyId = q.value(QStringLiteral("history_id")).toLongLong();
+            it.createdAt = q.value(QStringLiteral("created_at")).toLongLong();
+            out.append(it);
+        }
+        return out;
+    }
+
     static void readIdentity(QSqlQuery &q, TemplateInfo &out)
     {
         out.id = q.value(QStringLiteral("id")).toLongLong();

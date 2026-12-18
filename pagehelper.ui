@@ -64,7 +64,7 @@
       <enum>QAbstractSpinBox::NoButtons</enum>
      </property>
      <property name="keyboardTracking">
-      <bool>true</bool>
+      <bool>false</bool>
      </property>
     </widget>
    </item>

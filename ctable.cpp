@@ -1,10 +1,28 @@
 #include "ctable.h"
 #include <QEvent>
+#include <QFontMetrics>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QStandardItemModel>
+#include <QVector>
+
+namespace {
+
+// 行高兜底值：实际行高按操作列按钮的尺寸量出来
+constexpr int kRowHeight = 36;
+// 列宽兜底值与单元格左右留白：实际列宽按文字宽度量出来
+constexpr int kMinColumnWidth = 90;
+constexpr int kCellPadding = 16;
+// 操作列宽兜底值：空表时没有按钮可量，按这个给（有行时按按钮尺寸取大）
+constexpr int kOperationColumnWidth = 120;
+// 时间列的样本文本：与 formatCaptureTime / formatCreatedAt 的格式一致，
+// 用来给时间列兜住"装得下完整时间戳"的宽度
+const char kTimestampSample[] = "2026-12-17 10:32:05";
+
+} // namespace
+
 CTable::CTable(QWidget *parent) :
     QTableView(parent)
 {
@@ -56,6 +74,69 @@ void CTable::setModel(QAbstractItemModel *model) {
 }
 void CTable::bindModel(QAbstractItemModel *model) {
     setModel(model);
+}
+
+void CTable::fitToContents(const QList<int> &timeColumns)
+{
+    QAbstractItemModel *m = model();
+    if (!m || m->columnCount() <= 0)
+        return;
+
+    QHeaderView *header = horizontalHeader();
+    const QFontMetrics fm(font());
+    const int rows = m->rowCount();
+    const int columns = m->columnCount();
+
+    // 时间列的样本宽度先算一次：它不随当前页数据变化，所以时间列的宽度在翻页时是稳定的
+    // （整页时间都为 0 时也不会被压窄，翻到有真实时间的一页不会突然跳宽）
+    const int timeSampleWidth = timeColumns.isEmpty()
+            ? 0
+            : fm.horizontalAdvance(QString::fromLatin1(kTimestampSample));
+
+    QVector<int> widths(columns, kMinColumnWidth);
+    for (int c = 0; c < columns; ++c) {
+        int width = fm.horizontalAdvance(m->headerData(c, Qt::Horizontal).toString())
+                + 2 * kCellPadding;
+        for (int r = 0; r < rows; ++r) {
+            const QString text = m->index(r, c).data(Qt::DisplayRole).toString();
+            width = qMax(width, fm.horizontalAdvance(text) + 2 * kCellPadding);
+        }
+        if (timeColumns.contains(c))
+            width = qMax(width, timeSampleWidth + 2 * kCellPadding);
+        widths[c] = qMax(width, kMinColumnWidth);
+    }
+
+    // 操作列放的是按钮控件而不是文字，只能问控件自己要多大
+    int opWidth = kOperationColumnWidth;
+    int rowHeight = kRowHeight;
+    if (m_operationColumn >= 0 && m_operationColumn < columns) {
+        for (int r = 0; r < rows; ++r) {
+            QWidget *cell = indexWidget(m->index(r, m_operationColumn));
+            if (!cell)
+                continue;
+            // 样式表里的字号要 polish 之后才生效，量之前先确保已应用
+            cell->ensurePolished();
+            opWidth = qMax(opWidth, cell->sizeHint().width());
+            rowHeight = qMax(rowHeight, cell->sizeHint().height());
+        }
+        widths[m_operationColumn] = opWidth;
+    }
+
+    // 最后一列数据列（操作列的前一列）留给 Stretch 吃满剩余宽度；没有操作列时就是最后一列
+    const int stretchColumn = (m_operationColumn > 0) ? m_operationColumn - 1 : columns - 1;
+
+    header->setMinimumSectionSize(kMinColumnWidth);
+    for (int c = 0; c < columns; ++c) {
+        if (c == stretchColumn)
+            continue;
+        const bool isOperation = (c == m_operationColumn);
+        header->setSectionResizeMode(c, isOperation ? QHeaderView::Fixed
+                                                    : QHeaderView::Interactive);
+        header->resizeSection(c, widths.at(c));
+    }
+    header->setSectionResizeMode(stretchColumn, QHeaderView::Stretch);
+
+    verticalHeader()->setDefaultSectionSize(rowHeight);
 }
 
 void CTable::rebuildOperationCells()

@@ -2,6 +2,8 @@
 #include "ui_templateeditdialog.h"
 
 #include "dataservice.h"
+#include "templateguardwidget.h"
+#include "templatemonitorwidget.h"
 #include "templatescanwidget.h"
 
 #include <QComboBox>
@@ -38,7 +40,8 @@ TemplateEditDialog::TemplateEditDialog(DataService *service, qint64 templateId,
     ui->setupUi(contentWidget());
 
     setTitle(QStringLiteral("编辑模板"));
-    setSizeRatio(0.8);
+    setSizeRatio(1);
+    setCancelVisible(false);
 
     initPages();
     initHeaderArea();
@@ -56,14 +59,23 @@ void TemplateEditDialog::showEvent(QShowEvent *event)
     reloadAll();        // 每次打开都查库（身份 + 当前类型页面的参数）
 }
 
-/* 三个类型页：扫描页是已实现的 TemplateScanWidget，另外两个先放空 widget 占位。
- * 页面顺序与下拉顺序一致（Scan / Primary / DMRx），切页直接用下标对应。 */
+/* 三个类型页各挂一个独立 widget：页面顺序与下拉顺序一致（Scan / Primary / DMRx） */
 void TemplateEditDialog::initPages()
 {
     auto *scanLayout = new QVBoxLayout(ui->scanPage);
     scanLayout->setContentsMargins(0, 0, 0, 0);
     m_scanWidget = new TemplateScanWidget(m_service, m_templateId, ui->scanPage);
     scanLayout->addWidget(m_scanWidget);
+
+    auto *monitorLayout = new QVBoxLayout(ui->monitorPage);
+    monitorLayout->setContentsMargins(0, 0, 0, 0);
+    m_monitorWidget = new TemplateMonitorWidget(m_service, m_templateId, ui->monitorPage);
+    monitorLayout->addWidget(m_monitorWidget);
+
+    auto *guardLayout = new QVBoxLayout(ui->guardPage);
+    guardLayout->setContentsMargins(0, 0, 0, 0);
+    m_guardWidget = new TemplateGuardWidget(m_service, m_templateId, ui->guardPage);
+    guardLayout->addWidget(m_guardWidget);
 }
 
 /* 顶部身份区：类型下拉与按钮接线；策略输入都在各类型页面里。 */
@@ -83,11 +95,8 @@ void TemplateEditDialog::initHeaderArea()
 
     connect(ui->pushButton, &QPushButton::clicked, this, &TemplateEditDialog::onRenameClicked);
     connect(ui->pushButton_2, &QPushButton::clicked, this, &TemplateEditDialog::onDeleteClicked);
-    connect(ui->pushButton_3, &QPushButton::clicked, this, [this] {
-        if (saveAll()) {
-            accept();
-        }
-    });
+    // 顶部"保存"与底部"确定"是同一套逻辑，都走 onConfirm（保存并关闭）
+    connect(ui->pushButton_3, &QPushButton::clicked, this, &TemplateEditDialog::onConfirm);
 }
 
 TemplateType TemplateEditDialog::currentType() const
@@ -112,10 +121,23 @@ void TemplateEditDialog::syncTypePage()
 
 void TemplateEditDialog::reloadActivePage()
 {
-    if (currentType() == TemplateType::Scan && m_scanWidget) {
-        m_scanWidget->reload();
+    switch (currentType()) {
+    case TemplateType::Primary:
+        if (m_monitorWidget) {
+            m_monitorWidget->reload();
+        }
+        break;
+    case TemplateType::DMRx:
+        if (m_guardWidget) {
+            m_guardWidget->reload();
+        }
+        break;
+    default:
+        if (m_scanWidget) {
+            m_scanWidget->reload();
+        }
+        break;
     }
-    // 重点监测 / 控守页面暂未实现，没有可刷新的数据
 }
 
 void TemplateEditDialog::reloadAll()
@@ -180,10 +202,12 @@ bool TemplateEditDialog::saveIdentity()
 bool TemplateEditDialog::saveActivePage()
 {
     switch (currentType()) {
-    case TemplateType::Scan:
-        return m_scanWidget ? m_scanWidget->save() : true;
+    case TemplateType::Primary:
+        return m_monitorWidget ? m_monitorWidget->save() : true;
+    case TemplateType::DMRx:
+        return m_guardWidget ? m_guardWidget->save() : true;
     default:
-        return true;    // 重点监测 / 控守页面暂未实现
+        return m_scanWidget ? m_scanWidget->save() : true;
     }
 }
 
@@ -239,6 +263,12 @@ void TemplateEditDialog::onDeleteClicked()
     m_templateId = -1;
     if (m_scanWidget) {
         m_scanWidget->setTemplateId(m_templateId);
+    }
+    if (m_monitorWidget) {
+        m_monitorWidget->setTemplateId(m_templateId);
+    }
+    if (m_guardWidget) {
+        m_guardWidget->setTemplateId(m_templateId);
     }
     accept();       // 关闭并让上层 reload
 }

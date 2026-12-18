@@ -10,7 +10,19 @@
     <height>300</height>
    </rect>
   </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="CTable" name="tableView"/>
+   </item>
+  </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>CTable</class>
+   <extends>QTableView</extends>
+   <header>ctable.h</header>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections/>
 </ui>

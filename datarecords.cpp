@@ -44,6 +44,20 @@ bool TaskRecordService::finish(qint64 taskId, qint64 finishedAtMs, int status,
     return ok;
 }
 
+QList<TaskRecordInfo> TaskRecordService::list(qint64 fromMs, qint64 toMs, qint64 templateId) const
+{
+    QList<TaskRecordInfo> out;
+    QSqlDatabase db = m_dm->acquire(DbRole::Data);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return out;
+    }
+    TaskRecordMapper mapper(db);
+    out = mapper.selectRange(fromMs, toMs, templateId);
+    m_dm->release(db);
+    return out;
+}
+
 /* ================= ScanDataService ================= */
 
 ScanDataService::ScanDataService(DataManager *dm, QObject *parent)
@@ -114,6 +128,50 @@ QList<HitSummary> MonitorDataService::hitsForTask(qint64 taskId) const
     out = mapper.selectByTask(taskId);
     m_dm->release(db);
     return out;
+}
+
+int MonitorDataService::historyCountByTemplate(qint64 templateId, const QList<qint64> &taskIds) const
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::Data);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return 0;
+    }
+    MonitorDataMapper mapper(db);
+    const int count = mapper.countByTemplate(templateId, taskIds);
+    m_dm->release(db);
+    return count;
+}
+
+QList<MonitorHistoryRow> MonitorDataService::historyPageByTemplate(qint64 templateId, int offset,
+                                                                   int limit,
+                                                                   const QList<qint64> &taskIds) const
+{
+    QList<MonitorHistoryRow> out;
+    QSqlDatabase db = m_dm->acquire(DbRole::Data);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return out;
+    }
+    MonitorDataMapper mapper(db);
+    out = mapper.selectPageByTemplate(templateId, offset, limit, taskIds);
+    m_dm->release(db);
+    return out;
+}
+
+bool MonitorDataService::removeHistoryGroup(qint64 templateId, quint32 freqHz,
+                                            quint8 bw, quint16 sfBit,
+                                            const QList<qint64> &taskIds)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::Data);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    MonitorDataMapper mapper(db);
+    const bool ok = mapper.removeGroupByTemplate(templateId, freqHz, bw, sfBit, taskIds);
+    m_dm->release(db);
+    return ok;
 }
 
 /* ================= GuardDataService ================= */

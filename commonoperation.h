@@ -10,7 +10,9 @@ public:
         Detail, // 详情
         Edit,   // 编辑
         Delete, // 删除
-        ToggleKeyMonitor // 切换重点检测
+        ToggleKeyMonitor, // 切换重点检测
+        AddToTemplate, // 添加到模板
+        GuardCapture // 控守采集
     };
     commonoperation() = default;
     commonoperation(Action action,const QString &text,const QIcon &icon = QIcon())

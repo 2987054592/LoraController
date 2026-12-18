@@ -3,13 +3,21 @@
 
 #include <QWidget>
 
+#include "commonoperation.h"
+
+class AppService;
+class DataService;
+class keymonitormodel;
+struct HitSummary;
+
 QT_BEGIN_NAMESPACE
 namespace Ui {
 class KeyMonitorPage;
 }
 QT_END_NAMESPACE
 
-// 重点检测页签（待实现）
+// 重点检测页签：重点监测会话的实时命中列表（同频率+带宽+SF 合并成一行），
+// 操作列可把该信号直接升为控守采集。
 class KeyMonitorPage : public QWidget
 {
     Q_OBJECT
@@ -17,8 +25,28 @@ public:
     explicit KeyMonitorPage(QWidget *parent = nullptr);
     ~KeyMonitorPage() override;
 
+    // 页面只拿两个门面（任务/数据），由上层统一注入
+    void setAppService(AppService *service);
+    void setDataService(DataService *service);
+    keymonitormodel *model() const;
+
+public slots:
+    void reload();                      // 清空列表（新会话开场）
+
+private slots:
+    void onHitReceived(const HitSummary &hit);
+    void onOperationClicked(int row, const commonoperation &operation);
+
 private:
+    void initTable();
+    void guardCapture(int row);
+    void refreshSyncWord();             // 同步字是模板级信息，会话开场时取一次
+
     Ui::KeyMonitorPage *ui;
+    keymonitormodel *m_model = nullptr;
+    AppService *m_appService = nullptr;
+    DataService *m_dataService = nullptr;
+    quint16 m_syncWord = 0x3444;        // 当前会话模板的同步字（网络列由此推导）
 };
 
 #endif // KEYMONITORPAGE_H

@@ -72,7 +72,7 @@ void SessionRecordBridge::onHitReceived(const HitSummary &hit)
     case TemplateType::DMRx:    table = RecordTableType::GuardData;   break;
     default:                    table = RecordTableType::ScanData;    break;
     }
-    if (m_data->recordHit(table, m_recordId, m_apps->currentTemplateId(), hit)) {
+    if (m_data->recordHit(table, m_recordId, m_apps->currentTemplateId(), hit, hit.payload)) {
         ++m_hitCount;
     }
 }

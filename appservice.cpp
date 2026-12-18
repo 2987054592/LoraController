@@ -84,6 +84,12 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
                 s.frameCnt = hit.frame_cnt;
                 s.kind = hit.kind;       // 1=真命中 2=疑似（升级链据此决定固定任务/遍历任务）
                 s.dataLen = hit.data_len; // 实际负载长度（升级时作为 pktLen）
+                // 原始负载：data 是定长缓冲，只取前 data_len 字节；
+                // kind=2（CAD 命中但 RX 超时）没解出帧，data_len=0，负载留空。
+                if (hit.data_len > 0) {
+                    const int len = qMin(int(hit.data_len), int(LORA_TX_PAYLOAD_MAX));
+                    s.payload = QByteArray(reinterpret_cast<const char *>(hit.data), len);
+                }
                 emit hitReceived(s);
             });
 

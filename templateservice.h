@@ -90,6 +90,7 @@ struct TemplateMonitorItem {
     bool    header = false;         // 0=显式 1=隐式
     qint8   historyType = 0;        // 0=扫描导入 1=重点导入 2=控守导入 -1=手工
     qint64  historyId = -1;
+    qint64  createdAt = 0;          // 添加时间（ms，落库时生成；0=未落库）
 };
 
 // 控守策略（template_guard_profile，1:1 模板）。
@@ -159,6 +160,12 @@ public:
     bool saveMonitorItems(qint64 templateId, const QList<TemplateMonitorItem> &items,
                           bool clearWhenEmpty = true);
     QList<TemplateMonitorItem> loadMonitorItems(qint64 templateId, bool all);
+    // "已添加"页的分页查询（分页在 SQL 里做：COUNT 算页数，LIMIT/OFFSET 取一页）
+    int monitorItemCount(qint64 templateId);
+    QList<TemplateMonitorItem> monitorItemPage(qint64 templateId, int offset, int limit);
+    // 单行变更：勾选启用态 / 删除一条
+    bool setMonitorItemEnabled(qint64 id, bool on);
+    bool removeMonitorItem(qint64 id);
 
     // ---- 控守策略（1:1）----
     bool saveGuardProfile(const TemplateGuardProfile &profile);

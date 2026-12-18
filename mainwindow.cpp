@@ -59,6 +59,23 @@ void MainWindow::initUi() {
     // 页面只拿两个门面（任务/数据），由 MainWindow 统一注入
     ui->page_7->setAppService(m_appService);
     ui->page_7->setDataService(m_dataService);
+
+    // [临时测试] 芯片禁派验证：device=1 / chip=1 不参与监测类任务。
+    // 预期：走调度器下发监测时 firstFreeChip 跳过该芯片，改派其它在线芯片；
+    //       若该芯片是唯一在线芯片，任务只排队、不抢占，芯片上的 TX 继续发。
+    // 验证完成后删除本段（或调用 clearChipTaskPolicies 恢复）。
+    if (m_appService) {
+        ChipTaskPolicy policy;
+        policy.deviceId = 1;
+        policy.chip = 1;
+        policy.forbiddenTaskTypes = {
+            static_cast<int>(TaskType::MonitorScan),
+            static_cast<int>(TaskType::Monitor),
+            static_cast<int>(TaskType::Guard),
+        };
+        m_appService->setChipTaskPolicies(QList<ChipTaskPolicy>{ policy });
+        qDebug() << "[TEST] 已禁止 device=1 chip=1 执行监测类任务";
+    }
 }
 
 void MainWindow::initTcp() {
