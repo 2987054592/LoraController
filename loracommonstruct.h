@@ -139,6 +139,9 @@ struct HitSummary {
     quint8 kind = 0;        // 1=RX 成功（参数已确认）2=CAD 命中但 RX 超时（疑似，需遍历确认）
     quint8 phase = 0;       // 来源阶段（命中帧自带）：1=SCAN 2=MONITOR 3=GUARD——落库路由按它分流
     quint8 dataLen = 0;     // 收到的负载长度（字节，0=未解析）
+    // CR 探测标记（上位机侧，非协议字段）：组装命中时按 (device,chip) 运行态补录。
+    qint64 taskId = 0;      // 归属任务号（0=未知/无运行任务）
+    bool isCrProbe = false; // 命中来自 CR 探测子任务：不参与升级计数与参数确认
     QByteArray payload;     // 收到的原始负载（长度即 dataLen；kind=2 未解出帧时为空）
 };
 
@@ -306,6 +309,7 @@ struct MonitorScanPlan {
     quint16 syncWord = 0x3444;      // 同步字（不遍历；解析失败回退模板身份表）
     quint8  header = 1;             // 隐式头 optionalHead=true（kind=1 时取命中值）
     quint16 execTimes = 5;          // 每组合收包数（文档 exec_cnt_max）
+    bool isCrProbe = false;         // CR 探测子任务：CR1..CR4 各试一次，命中不参与参数/升级
     bool isEmpty() const { return steps.isEmpty(); }
 };
 struct TxLaunch {

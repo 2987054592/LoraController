@@ -68,6 +68,9 @@ public:
     // 升级组合表：读 pollParam 按 hit 收缩展开（含 syncWord/header/execTimes）。
     // 显式头→pktLen=255 单值；隐式头且长度已知→锁 dataLen；隐式头未知→区间全遍历。
     virtual MonitorScanPlan monitorScanPlan(qint64 templateId, const HitSummary &hit) = 0;
+    // CR 探测子任务组合表：CR1..CR4 各试一次（各一步、execTimes=1、isCrProbe=true），
+    // 探测命中带出 cr → 正式 monitorScanPlan() 把 CR 锁单值后派发（组合数 ÷4）。
+    virtual MonitorScanPlan crProbePlan(qint64 templateId, const HitSummary &scanHit) = 0;
     virtual RxTaskRequest guardBase(qint64 templateId) = 0;
 };
 

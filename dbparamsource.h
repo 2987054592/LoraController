@@ -201,6 +201,28 @@ public:
         return plan;
     }
 
+    // 场景 4''：CR 探测子任务——正式组合遍历前先 CR1..CR4 各试一次。
+    // 探测命中带出 cr → 正式 monitorScanPlan() 把 CR 锁单值（组合 ÷4）；
+    // 探测命中不参与升级计数/参数确认（HitSummary.isCrProbe 上位机侧标记）。
+    // 安全默认：隐式头、iq/crc 关闭、pktLen=255 最大包长、每 CR execTimes=1。
+    MonitorScanPlan crProbePlan(qint64 templateId, const HitSummary &scanHit) override
+    {
+        Q_UNUSED(scanHit);
+        MonitorScanPlan plan;
+        const TemplateMonitorScanParam p =
+            m_ts ? m_ts->loadMonitorScanParam(templateId) : TemplateMonitorScanParam{};
+
+        plan.syncWord  = syncWordFromHeads(p.syncHeads, templateSyncWord(templateId));
+        plan.header    = 1;                 // 默认隐式头（optionalHead=true），与正式遍历一致
+        plan.execTimes = 1;                 // 每个 CR 只试一次
+        plan.isCrProbe = true;
+
+        for (quint8 cr = 1; cr <= 4; ++cr) {
+            plan.steps.append(MonitorScanStep{cr, 0, 0, 255});
+        }
+        return plan;
+    }
+
     // 场景 5：命中确认 → 控守（固定参数，默认无限轮次）
     RxTaskRequest guardBase(qint64 templateId) override
     {

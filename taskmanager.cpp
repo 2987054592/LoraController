@@ -434,6 +434,13 @@ qint64 TaskManager::runningTaskId(DeviceId deviceId, quint8 chip) const
     return m_running.value(taskChipKey(deviceId, chip), 0);
 }
 
+bool TaskManager::runningMonitorScanIsCrProbe(DeviceId deviceId, quint8 chip) const
+{
+    AbstractTask *task = taskById(runningTaskId(deviceId, chip));
+    auto *scan = dynamic_cast<MonitorScanTask *>(task);
+    return scan && scan->isCrProbe();
+}
+
 qint64 TaskManager::takeRunning(DeviceId deviceId, quint8 chip)
 {
     return m_running.take(taskChipKey(deviceId, chip));

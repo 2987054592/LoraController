@@ -104,6 +104,7 @@ public:
 
     int stepCount() const { return m_plan.steps.size(); }
     int stepIndex() const { return m_cursor; }
+    bool isCrProbe() const { return m_plan.isCrProbe; }
 
     const RxTaskRequest &request() const { return m_req; }
 

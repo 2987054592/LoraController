@@ -94,6 +94,9 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
                     const int len = qMin(int(hit.data_len), int(LORA_TX_PAYLOAD_MAX));
                     s.payload = QByteArray(reinterpret_cast<const char *>(hit.data), len);
                 }
+                // CR 探测标记（上位机侧）：当前芯片跑的是探测子任务 → 该命中不参与升级计数/参数确认。
+                s.taskId = m_tasks->runningTaskId(id, chip);
+                s.isCrProbe = m_tasks->runningMonitorScanIsCrProbe(id, chip);
                 emit hitReceived(s);
             });
 

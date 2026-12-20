@@ -69,6 +69,9 @@ public:
     // 当前会话的模板类型：命中落库时按类型选记录表
     TemplateType currentTemplateType() const;
     qint64 runningTaskId(DeviceId deviceId, quint8 chip) const;
+    // CR 探测标记查询（上位机侧标记）：当前芯片运行任务是否为重点扫描 CR 探测子任务。
+    // SignalTaskTracker 据排除探测命中的升级计数/参数确认；0 任务等查不到时返回 false。
+    bool runningMonitorScanIsCrProbe(DeviceId deviceId, quint8 chip) const;
 
     // 弹性芯片查询：升级链派生重点任务时的候选来源（SignalTaskTracker 用）。
     // allOnlineChips 由调用方从 DeviceManager 组装（设备在线 × chipCount）。
