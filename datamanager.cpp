@@ -237,6 +237,23 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_monitor ("
                "history_id INTEGER NOT NULL DEFAULT -1,"
                "created_at INTEGER NOT NULL DEFAULT 0)"),
 
+// ---- template_monitor_scan_param：重点扫描遍历矩阵（1:1 模板）----
+// 扫描页"重点扫描配置"与重点扫描运行时共读这一行：同一时间只运行一个模板，
+// MonitorScan 派生自当前模板，用的就是本模板的 pollParam。
+//   cr_mask            CR 位图：bit0=CR1 … bit3=CR4（15=4 个全试）
+//   start_size / stop_size  数据长度区间（<= start 视为单值）
+//   iq_reverse_mask    IQ 翻转位图：bit0=不翻转、bit1=翻转（3=两种都试）
+//   crc_enable_mask    CRC 位图：bit0=关闭、bit1=开启（2=只试开启）
+//   sync_heads         同步头（唯一值，不参与遍历）
+QStringLiteral("CREATE TABLE IF NOT EXISTS template_monitor_scan_param ("
+               "template_id INTEGER PRIMARY KEY,"
+               "cr_mask INTEGER NOT NULL DEFAULT 15,"
+               "start_size INTEGER NOT NULL DEFAULT 1,"
+               "stop_size INTEGER NOT NULL DEFAULT 255,"
+               "iq_reverse_mask INTEGER NOT NULL DEFAULT 3,"
+               "crc_enable_mask INTEGER NOT NULL DEFAULT 2,"
+               "sync_heads TEXT NOT NULL DEFAULT '0x34')"),
+
 // ---- template_guard_profile：控守策略（1:1 模板，宏观层）----
 //   is_auto_collect         是否自动采集（收包后落库）
 //   ac_time / ac_count      自动采集的时间窗（分钟）与采集次数阈值

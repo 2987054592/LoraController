@@ -76,6 +76,16 @@ TemplateMonitorProfile DataService::loadMonitorProfile(qint64 templateId)
     return m_templateService->loadMonitorProfile(templateId);
 }
 
+bool DataService::saveMonitorScanParam(const TemplateMonitorScanParam &param)
+{
+    return m_templateService->saveMonitorScanParam(param);
+}
+
+TemplateMonitorScanParam DataService::loadMonitorScanParam(qint64 templateId)
+{
+    return m_templateService->loadMonitorScanParam(templateId);
+}
+
 TemplateGuardProfile DataService::loadGuardProfile(qint64 templateId)
 {
     return m_templateService->loadGuardProfile(templateId);

@@ -45,12 +45,22 @@ bool TemplateService::saveIdentity(TemplateInfo &info)
             TemplateScanProfile sp;
             sp.templateId = info.id;
             ok = mapper.upsertScanProfile(sp);
+            if (ok) {
+                TemplateMonitorScanParam mp;
+                mp.templateId = info.id;
+                ok = mapper.upsertMonitorScanParam(mp);
+            }
             break;
         }
         case TemplateType::Primary: {
             TemplateMonitorProfile mp;
             mp.templateId = info.id;
             ok = mapper.upsertMonitorProfile(mp);
+            if (ok) {
+                TemplateMonitorScanParam sp;
+                sp.templateId = info.id;
+                ok = mapper.upsertMonitorScanParam(sp);
+            }
             break;
         }
         case TemplateType::DMRx: {
@@ -129,6 +139,7 @@ bool TemplateService::remove(qint64 id)
     if (ok) ok = mapper.deleteGuardItems(id);
     if (ok) ok = mapper.deleteScanProfile(id);
     if (ok) ok = mapper.deleteMonitorProfile(id);
+    if (ok) ok = mapper.deleteMonitorScanParam(id);
     if (ok) ok = mapper.deleteGuardProfile(id);
     if (ok) ok = mapper.deleteRecord(id);
     ok ? db.commit() : db.rollback();
@@ -196,6 +207,38 @@ TemplateMonitorProfile TemplateService::loadMonitorProfile(qint64 templateId)
     }
     TemplateMapper mapper(db);
     mapper.selectMonitorProfile(templateId, out);
+    m_dm->release(db);
+    return out;
+}
+
+// ---- 重点扫描遍历矩阵（1:1）----
+bool TemplateService::saveMonitorScanParam(const TemplateMonitorScanParam &param)
+{
+    if (param.templateId <= 0) {
+        return false;
+    }
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    const bool ok = mapper.upsertMonitorScanParam(param);
+    m_dm->release(db);
+    return ok;
+}
+
+TemplateMonitorScanParam TemplateService::loadMonitorScanParam(qint64 templateId)
+{
+    TemplateMonitorScanParam out;
+    out.templateId = templateId;
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return out;
+    }
+    TemplateMapper mapper(db);
+    mapper.selectMonitorScanParam(templateId, out);
     m_dm->release(db);
     return out;
 }

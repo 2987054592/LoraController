@@ -5,6 +5,7 @@
 #include "templatemonitoraddedwidget.h"
 #include "templatemonitordatabasewidget.h"
 #include "templatemonitorhistorywidget.h"
+#include "templatemonscanparamdialog.h"
 
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -73,6 +74,12 @@ void TemplateMonitorWidget::initStrategy()
         ui->spinBox->setEnabled(on);
         ui->spinBox_2->setEnabled(on);
         ui->spinBox_3->setEnabled(on);
+    });
+
+    // 重点扫描配置（template_monitor_scan_param，1:1 模板）
+    connect(ui->pushButton, &QPushButton::clicked, this, [this]() {
+        TemplateMonScanParamDialog dlg(m_service, m_templateId, this);
+        dlg.exec();
     });
 }
 

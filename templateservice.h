@@ -74,6 +74,23 @@ struct TemplateMonitorProfile {
     quint32 acCount = 0;
 };
 
+// 重点扫描遍历矩阵（template_monitor_scan_param，1:1 模板）：
+// MonitorScan 任务的遍历配置，扫描页"重点扫描配置"与重点扫描运行时共读同一模板的这一行。
+// 位图字段可多选（每位置位独立），运行时按 size×CR×IQ×CRC 展开；sync_heads 唯一值不遍历。
+//   cr_mask          bit0=CR1 … bit3=CR4
+//   iq_reverse_mask  bit0=不翻转、bit1=翻转
+//   crc_enable_mask  bit0=关闭、bit1=开启
+//   start_size/stop_size  数据长度区间（<= start 视为单值）
+struct TemplateMonitorScanParam {
+    qint64  templateId = -1;
+    quint8  crMask = 0x0F;          // CR 位图
+    quint16 startSize = 1;          // 数据长度起始
+    quint16 stopSize = 255;         // 数据长度终止
+    quint8  iqReverseMask = 0x03;   // IQ 翻转位图
+    quint8  crcEnableMask = 0x02;   // CRC 位图
+    QString syncHeads = QStringLiteral("0x34");  // 同步头（唯一值）
+};
+
 // 重点扫描条目（template_monitor）：完整 RX 参数，开局与升级都用它组装 MONITOR_REQ。
 // cr 为位图：单位=固定参数直接监测；多位=任务内逐个 CR 遍历确认。
 struct TemplateMonitorItem {
@@ -158,6 +175,10 @@ public:
     // ---- 重点扫描策略（1:1）----
     bool saveMonitorProfile(const TemplateMonitorProfile &profile);
     TemplateMonitorProfile loadMonitorProfile(qint64 templateId);
+
+    // ---- 重点扫描遍历矩阵（1:1，扫描页配置/运行时共读）----
+    bool saveMonitorScanParam(const TemplateMonitorScanParam &param);
+    TemplateMonitorScanParam loadMonitorScanParam(qint64 templateId);
 
     // ---- 重点扫描条目 ----
     bool saveMonitorItems(qint64 templateId, const QList<TemplateMonitorItem> &items,

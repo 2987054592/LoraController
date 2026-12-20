@@ -49,6 +49,9 @@ public:
     TemplateScanProfile loadScanProfile(qint64 templateId);
     TemplateMonitorProfile loadMonitorProfile(qint64 templateId);
     TemplateGuardProfile loadGuardProfile(qint64 templateId);
+    // 重点扫描遍历矩阵（1:1，扫描页配置/运行时共读）
+    bool saveMonitorScanParam(const TemplateMonitorScanParam &param);
+    TemplateMonitorScanParam loadMonitorScanParam(qint64 templateId);
 
     // ---- 条目集（全量替换；UI 编辑模板的参数录入端）----
     bool saveScanChannels(qint64 templateId, const QList<TemplateScanChannel> &items,

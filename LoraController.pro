@@ -57,6 +57,7 @@ SOURCES += \
     templatemonitorhistorymodel.cpp \
     templatemonitorhistorywidget.cpp \
     templatemonitorwidget.cpp \
+    templatemonscanparamdialog.cpp \
     templatemodel.cpp \
     templatescanwidget.cpp \
     templateservice.cpp \
@@ -125,6 +126,7 @@ HEADERS += \
     templatemonitorhistorymodel.h \
     templatemonitorhistorywidget.h \
     templatemonitorwidget.h \
+    templatemonscanparamdialog.h \
     templatemodel.h \
     templatescanwidget.h \
     templateservice.h \
@@ -158,6 +160,7 @@ FORMS += \
     templatemonitordatabasewidget.ui \
     templatemonitorhistorydetaildialog.ui \
     templatemonitorhistorywidget.ui \
+    templatemonscanparamdialog.ui \
     templatemonitorwidget.ui \
     templatescanwidget.ui
 

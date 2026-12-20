@@ -383,6 +383,52 @@ public:
         return q.exec();
     }
 
+    // ---- 重点扫描遍历矩阵（template_monitor_scan_param，1:1）----
+    bool upsertMonitorScanParam(const TemplateMonitorScanParam &p)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "INSERT OR REPLACE INTO template_monitor_scan_param ("
+            "template_id, cr_mask, start_size, stop_size, "
+            "iq_reverse_mask, crc_enable_mask, sync_heads) "
+            "VALUES (:tid, :cr, :start, :stop, :iq, :crc, :sync)"));
+        q.bindValue(QStringLiteral(":tid"), p.templateId);
+        q.bindValue(QStringLiteral(":cr"), int(p.crMask));
+        q.bindValue(QStringLiteral(":start"), int(p.startSize));
+        q.bindValue(QStringLiteral(":stop"), int(p.stopSize));
+        q.bindValue(QStringLiteral(":iq"), int(p.iqReverseMask));
+        q.bindValue(QStringLiteral(":crc"), int(p.crcEnableMask));
+        q.bindValue(QStringLiteral(":sync"), p.syncHeads);
+        return q.exec();
+    }
+
+    bool selectMonitorScanParam(qint64 templateId, TemplateMonitorScanParam &out)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "SELECT * FROM template_monitor_scan_param WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (!q.exec() || !q.next())
+            return false;
+        out.templateId = templateId;
+        out.crMask = quint8(q.value(QStringLiteral("cr_mask")).toUInt());
+        out.startSize = quint16(q.value(QStringLiteral("start_size")).toUInt());
+        out.stopSize = quint16(q.value(QStringLiteral("stop_size")).toUInt());
+        out.iqReverseMask = quint8(q.value(QStringLiteral("iq_reverse_mask")).toUInt());
+        out.crcEnableMask = quint8(q.value(QStringLiteral("crc_enable_mask")).toUInt());
+        out.syncHeads = q.value(QStringLiteral("sync_heads")).toString();
+        return true;
+    }
+
+    bool deleteMonitorScanParam(qint64 templateId)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "DELETE FROM template_monitor_scan_param WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        return q.exec();
+    }
+
     // ---- template_guard（控守）----
     bool deleteGuardItems(qint64 templateId)
     {

@@ -6,6 +6,7 @@
 #include "dataservice.h"
 #include "templatechanneleditdialog.h"
 #include "templatechannelmodel.h"
+#include "templatemonscanparamdialog.h"
 
 #include <QCheckBox>
 #include <QHash>
@@ -65,6 +66,12 @@ void TemplateScanWidget::initStrategy()
         ui->spinBox_5->setEnabled(on);
         ui->spinBox_2->setEnabled(on);
         ui->spinBox_3->setEnabled(on);
+    });
+
+    // 重点扫描配置（template_monitor_scan_param，1:1 模板）
+    connect(ui->pushButton, &QPushButton::clicked, this, [this]() {
+        TemplateMonScanParamDialog dlg(m_service, m_templateId, this);
+        dlg.exec();
     });
 }
 
