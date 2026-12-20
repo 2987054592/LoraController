@@ -23,7 +23,7 @@ public:
         HeaderColumn,           // 可选头
         IqColumn,               // IQ 翻转
         LdroColumn,             // 低速率优化
-        CrColumn,               // CR（单值 1..4）
+        CrColumn,               // CR 掩码（bit0=CR1 … bit3=CR4，多值即任务内遍历）
         CrcColumn,              // CRC
         OperationColumn,        // 操作列
         ColumnCount = OperationColumn + 1

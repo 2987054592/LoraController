@@ -167,13 +167,24 @@ private:
 };
 
 // 控守任务：单点 RX 配置；execTimes=0 表示无限。
+// crMask 多位 → 任务内逐 CR 遍历确认（与重点扫描同构）：crMask 展开成待试 CR 列表，
+// 每 CR 一次 GUARD_REQ → 等下位机 chipTaskFinished 回报 → finishTask 里 advance 续跑下一 CR；
+// kStepTimeoutMs 仅为异常兜底（下位机该回报而未回报时防死等），正常推进由回报驱动。
 class GuardTask : public AbstractTask
 {
 public:
+    static constexpr int kStepTimeoutMs = 10000;   // 异常兜底窗口
+
     explicit GuardTask(const RxLaunch &launch)
-        : AbstractTask(TaskType::Guard, launch.candidates), m_req(launch.req)
+        : AbstractTask(TaskType::Guard, launch.candidates)
+        , m_req(launch.req)
+        , m_crList(buildCrList(m_req.crMask))
     {
-        setTimeoutMs(0);
+        // 多位 = 遍历：挂遍历窗口（每步该回报而未回报时超时推进）；
+        // 单位且 execTimes=0 = 常驻守无限，不设超时；有限轮（>0）也挂窗口兜底
+        const bool stepwise = m_crList.size() > 1;
+        setTimeoutMs(stepwise ? kStepTimeoutMs
+                              : (m_req.execTimes <= 0 ? 0 : kStepTimeoutMs));
     }
 
     QString name() const override { return taskTypeName(TaskType::Guard); }
@@ -182,6 +193,7 @@ public:
               std::function<void(bool, int)> cb) override
     {
         m_req.chip = m_target.chip;
+        m_req.cr   = m_crList.at(m_cursor);
         return port && port->sendGuard(m_target.deviceId, m_req, std::move(cb));
     }
 
@@ -190,8 +202,42 @@ public:
         return port && port->stop(m_target.deviceId, m_target.chip);
     }
 
+    // 多步推进：游标 +1；CR 序列试完返回 false → 任务收尾。
+    // 由 TaskManager 经 dynamic_cast<GuardTask*> 能力查询调用（非基类虚方法）。
+    bool advance()
+    {
+        if (m_cursor + 1 >= m_crList.size()) {
+            return false;
+        }
+        ++m_cursor;
+        return true;
+    }
+
+    int stepCount() const { return m_crList.size(); }
+    int stepIndex() const { return m_cursor; }
+
+    const RxTaskRequest &request() const { return m_req; }
+
 private:
-    RxTaskRequest m_req;
+    // crMask → 待试 CR 序列（bit0=CR1 … bit3=CR4）；空时兜底 4 个防脏数据。
+    // 其余参数（freq/sf/bw/iq/crc/pktLen/header/syncWord/execTimes）均为条目单值，不遍历。
+    static QList<quint8> buildCrList(quint8 crMask)
+    {
+        QList<quint8> out;
+        for (int i = 0; i < 4; ++i) {
+            if (crMask & (1u << i)) {
+                out.append(static_cast<quint8>(i + 1));
+            }
+        }
+        if (out.isEmpty()) {
+            out = QList<quint8>{1, 2, 3, 4};
+        }
+        return out;
+    }
+
+    RxTaskRequest m_req;      // 单步只覆盖 cr，其余字段固定
+    QList<quint8> m_crList;   // crMask 展开的待试 CR 序列（单位 = 单元素）
+    int m_cursor = 0;         // 当前 CR 索引（0..m_crList.size()-1）
 };
 
 // 发射任务：持续发送，直到 stop。

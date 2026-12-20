@@ -125,8 +125,10 @@ public:
         return out;
     }
 
-    // 场景 3：is_enable=1 控守条目 → GuardTask（固定完整参数，不遍历）
-    // 收包轮数取自 template_guard_profile（0=无限轮次）；同步字取模板级。
+    // 场景 3：is_enable=1 控守条目 → GuardTask。
+    // crMask 单位 = 定点守不遍历（execTimes=0 常驻无限，>0 有限轮跑满自报结束）；
+    // 多位 = 任务内逐 CR 遍历：>0 每步自报续跑，=0 也由遍历窗口超时推进。
+    // 收包轮数取自 template_guard_profile；同步字取模板级。
     QList<RxLaunch> guardLaunches(qint64 templateId) override
     {
         QList<RxLaunch> out;
@@ -314,14 +316,15 @@ private:
         req.freqHz    = it.freqHz;
         req.sf        = it.sf;
         req.bw        = it.bw;
-        req.cr        = it.cr;
+        req.cr        = firstCr(it.crMask);
+        req.crMask    = it.crMask;             // 多位 → 任务内逐 CR 遍历确认
         req.ldro      = it.ldro;
         req.crc       = it.crcEnable ? 1 : 0;
         req.pktLen    = it.size > 0 ? quint8(it.size) : quint8(255);  // 0=未知按最大包长收
         req.syncWord  = syncWord;              // 同步字为模板级（条目表不再存）
         req.header    = it.header ? 1 : 0;    // 0=显式 1=隐式（与固件一致）
         req.iq        = it.iqReverse ? 1 : 0;
-        req.execTimes = 1;
+        req.execTimes = execTimes;             // 0=无限轮（常驻守）；>0=有限轮，跑满自报结束方可续跑
         return req;
     }
 

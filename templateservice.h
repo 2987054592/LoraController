@@ -121,7 +121,8 @@ struct TemplateGuardProfile {
     quint16 execTimes = 0;          // 0=无限轮次（控守常驻）
 };
 
-// 控守条目（template_guard）：完整固定参数，不遍历；也是"直达控守"的基底参数。
+// 控守条目（template_guard）：完整 RX 参数，开局与升级都用它组装 GUARD_REQ。
+// cr 为位图：单位=固定参数直接守；多位=任务内逐个 CR 遍历确认（与重点监测同构）。
 struct TemplateGuardItem {
     qint64  id = -1;
     qint64  templateId = -1;
@@ -129,7 +130,7 @@ struct TemplateGuardItem {
     quint32 freqHz = 433000000;
     quint8  sf = 8;
     quint8  bw = 4;
-    quint8  cr = 1;                 // 单值 1..4
+    quint8  crMask = 0x0F;          // bit0=CR1 … bit3=CR4
     quint16 size = 255;
     quint8  ldro = 0;               // 低速率优化（命中帧确认值）
     bool    iqReverse = false;

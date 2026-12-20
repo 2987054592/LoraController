@@ -188,19 +188,30 @@
       </widget>
      </item>
      <item>
-      <widget class="QLabel" name="label_8">
+      <widget class="QCheckBox" name="checkBox_3">
        <property name="text">
-        <string>CR</string>
+        <string>CR1</string>
        </property>
       </widget>
      </item>
      <item>
-      <widget class="QComboBox" name="comboBox_5"/>
+      <widget class="QCheckBox" name="checkBox_4">
+       <property name="text">
+        <string>CR2</string>
+       </property>
+      </widget>
      </item>
      <item>
-      <widget class="QCheckBox" name="checkBox_7">
+      <widget class="QCheckBox" name="checkBox_5">
        <property name="text">
-        <string>LDRO</string>
+        <string>CR3</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="checkBox_6">
+       <property name="text">
+        <string>CR4</string>
        </property>
       </widget>
      </item>

@@ -1,6 +1,7 @@
 #include "templateguardaddedmodel.h"
 
 #include <algorithm>
+#include <QStringList>
 
 namespace {
 
@@ -31,6 +32,18 @@ QString networkText(quint16 syncWord)
 QString headerText(bool header)
 {
     return header ? QStringLiteral("隐式") : QStringLiteral("显式");
+}
+
+// CR 掩码：bit0=CR1 … bit3=CR4，多位即任务内逐个遍历，摊成 "1/2/3/4"
+QString crMaskText(quint8 crMask)
+{
+    QStringList parts;
+    for (int bit = 0; bit < 4; ++bit) {
+        if (crMask & (1u << bit)) {
+            parts << QString::number(bit + 1);      // bit0 = CR1
+        }
+    }
+    return parts.isEmpty() ? QStringLiteral("无") : parts.join(QLatin1Char('/'));
 }
 
 } // namespace
@@ -70,7 +83,7 @@ QVariant templateguardaddedmodel::data(const QModelIndex &index, int role) const
         case HeaderColumn:    return headerText(row.header);
         case IqColumn:        return row.iqReverse ? QStringLiteral("是") : QStringLiteral("否");
         case LdroColumn:      return row.ldro ? QStringLiteral("是") : QStringLiteral("否");
-        case CrColumn:        return row.cr;
+        case CrColumn:        return crMaskText(row.crMask);
         case CrcColumn:       return row.crcEnable ? QStringLiteral("开启") : QStringLiteral("关闭");
         default:              return QVariant();
         }
@@ -126,7 +139,7 @@ QVariant templateguardaddedmodel::headerData(int section, Qt::Orientation orient
     case HeaderColumn:    return "可选头";
     case IqColumn:        return "IQ 翻转";
     case LdroColumn:      return "LDRO";
-    case CrColumn:        return "CR";
+    case CrColumn:        return "CR 掩码";
     case CrcColumn:       return "CRC";
     case OperationColumn: return "操作";
     }
@@ -198,7 +211,7 @@ void templateguardaddedmodel::sort(int column, Qt::SortOrder order)
             case HeaderColumn: return a.header < b.header;
             case IqColumn:     return a.iqReverse < b.iqReverse;
             case LdroColumn:   return a.ldro < b.ldro;
-            case CrColumn:     return a.cr < b.cr;
+            case CrColumn:     return a.crMask < b.crMask;
             case CrcColumn:    return a.crcEnable < b.crcEnable;
             default:           return false;
             }

@@ -37,7 +37,7 @@ inline RxTaskRequest applyHit(RxTaskRequest base, const HitSummary &hit) {
 //  1. 扫描开局     scanLaunches(templateId)            is_enable=1 的扫描条目 → N 个 ScanLaunch
 //  2. 检测开局     monitorScanLaunches(templateId)     cr 位图多位的条目 → N 个 MonitorScanTask（遍历确认）
 //     （monitorLaunches(templateId)                  cr 位图单位条目 → N 个 MonitorTask 固定参数）
-//  3. 控守开局     guardLaunches(templateId)           is_enable=1 条目 → N 个 GuardTask（固定参数，不遍历）
+//  3. 控守开局     guardLaunches(templateId)           is_enable=1 条目 → N 个 GuardTask（crMask 多位时任务内逐 CR 遍历）
 //  4. 扫描→检测升级 monitorScanBase(templateId)    返回模板级基底（sync_word + 安全默认），不查条目
 //  5. 检测→控守升级 guardBase(templateId)          返回模板级基底（sync_word + 无限轮次），不查条目
 // 说明：命中帧自带 freq/sf/bw/cr/ldro/crc/header/iq 与 data_len，升级参数以 hit 为准；

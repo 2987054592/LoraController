@@ -296,7 +296,7 @@ void TemplateMonitorHistoryWidget::addToTemplate(int row)
         item.freqHz = record->freq_hz;
         item.bw = record->bw;
         item.sf = record->sf;
-        item.cr = record->cr;
+        item.crMask = quint8(1u << (record->cr - 1));   // 单 CR 定点点位（bit0=CR1 … bit3=CR4）
         item.size = record->size;
         item.ldro = record->ldro;
         item.crcEnable = record->crc != 0;

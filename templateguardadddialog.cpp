@@ -69,7 +69,7 @@ TemplateGuardAddDialog::~TemplateGuardAddDialog()
     delete ui;
 }
 
-/* 频率 MHz→Hz、带宽 4/5/6、SF 6..12、CR 单值 1..4、数据长度为唯一固定值（无范围） */
+/* 频率 MHz→Hz、带宽 4/5/6、SF 6..12、CR 勾选框拼位图（bit0=CR1…bit3=CR4）、数据长度为唯一固定值（无范围） */
 void TemplateGuardAddDialog::initUi()
 {
     ui->spinBox->setDecimals(3);
@@ -97,11 +97,12 @@ void TemplateGuardAddDialog::initUi()
     ui->spinBox_2->setRange(1, 255);
     ui->spinBox_2->setValue(255);
 
-    // CR 是唯一值（控守定点接收，不遍历）
-    for (int cr = 1; cr <= 4; ++cr) {
-        ui->comboBox_5->addItem(QStringLiteral("CR%1").arg(cr), cr);
+    // CR 用勾选框拼位图（bit0=CR1 … bit3=CR4）：默认全选，
+    // 单位 = 定点守不遍历，多位 = 任务内逐 CR 遍历确认（与重点监测同构）
+    for (QCheckBox *box : { ui->checkBox_3, ui->checkBox_4,
+                            ui->checkBox_5, ui->checkBox_6 }) {
+        box->setChecked(true);
     }
-    ui->comboBox_5->setCurrentIndex(0);
 
     if (m_service && m_templateId > 0) {
         TemplateInfo info;
@@ -140,7 +141,13 @@ void TemplateGuardAddDialog::onConfirm()
     const quint8 bw = quint8(ui->comboBox->currentData().toInt());
     const quint8 sf = quint8(ui->comboBox_2->currentData().toInt());
     const bool header = (ui->comboBox_4->currentData().toInt() != 0);
-    const quint8 cr = quint8(ui->comboBox_5->currentData().toInt());
+
+    const quint8 crMask = buildCrMask();
+    if (crMask == 0) {
+        QMessageBox::warning(this, QStringLiteral("无法添加"),
+                             QStringLiteral("请至少勾选一个 CR。"));
+        return;
+    }
 
     QList<TemplateGuardItem> items = m_service->loadGuardItems(m_templateId, true);
     TemplateGuardItem item;
@@ -149,9 +156,9 @@ void TemplateGuardAddDialog::onConfirm()
     item.freqHz = freqHz;
     item.bw = bw;
     item.sf = sf;
-    item.cr = cr;
+    item.crMask = crMask;
     item.size = quint16(ui->spinBox_2->value());
-    item.ldro = ui->checkBox_7->isChecked() ? 1 : 0;
+    item.ldro = 0;                          // LDRO 不在手动添加里设置（固定默认，不遍历）
     item.iqReverse = ui->checkBox->isChecked();
     item.crcEnable = ui->checkBox_2->isChecked();
     item.header = header;
@@ -174,4 +181,23 @@ void TemplateGuardAddDialog::onConfirm()
     }
 
     accept();
+}
+
+/* 勾选框 → crMask 位图：bit0=CR1 … bit3=CR4，全不勾返回 0（校验在调用方） */
+quint8 TemplateGuardAddDialog::buildCrMask() const
+{
+    quint8 mask = 0;
+    if (ui->checkBox_3->isChecked()) {
+        mask |= 0x01;                   // bit0=CR1
+    }
+    if (ui->checkBox_4->isChecked()) {
+        mask |= 0x02;                   // bit1=CR2
+    }
+    if (ui->checkBox_5->isChecked()) {
+        mask |= 0x04;                   // bit2=CR3
+    }
+    if (ui->checkBox_6->isChecked()) {
+        mask |= 0x08;                   // bit3=CR4
+    }
+    return mask;
 }

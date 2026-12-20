@@ -528,8 +528,8 @@ void TaskManager::finishTask(qint64 taskId, TaskState state,
     m_running.remove(taskChipKey(deviceId, chip));
 
     // 多步任务未走完：推进游标后重新入队续跑——不发结束信号、不删任务。
-    // 目前仅重点扫描是多步任务：dynamic_cast 能力查询，单步任务 cast 为空直接收尾
-    // （与 New 的任务特判风格一致，APQLoraScheduler.cpp:1643/2691）。
+    // 重点扫描按频率段续跑，控守按 CR 序列续跑：dynamic_cast 能力查询，
+    // 单步任务 cast 为空直接收尾（与 New 的任务特判风格一致，APQLoraScheduler.cpp:1643/2691）。
     // 单步超时/固件错误视为"该组合无果"，跳过继续（CRRecvMission 试错语义）；
     // 整体耗时 = 组合数 × 单步窗口，天然有界。
     if (!userStopped && errorCode != TaskErrDeviceRemoved) {
@@ -538,6 +538,13 @@ void TaskManager::finishTask(qint64 taskId, TaskState state,
             task->setState(TaskState::Queued);
             // 顺序关键：先回队（queueChanged 时任务已在队列，endSessionIfIdle 不会
             // 因 running 刚清空而误收会话），再释放芯片触发重新派发。
+            m_dispatcher->enqueue(taskId);
+            m_dispatcher->markChipIdle(deviceId, chip);
+            return;
+        }
+        auto *guard = dynamic_cast<GuardTask *>(task);
+        if (guard && guard->advance()) {
+            task->setState(TaskState::Queued);
             m_dispatcher->enqueue(taskId);
             m_dispatcher->markChipIdle(deviceId, chip);
             return;

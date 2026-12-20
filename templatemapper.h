@@ -454,7 +454,7 @@ public:
             q.bindValue(QStringLiteral(":freq"), qint64(it.freqHz));
             q.bindValue(QStringLiteral(":sf"), int(it.sf));
             q.bindValue(QStringLiteral(":bw"), int(it.bw));
-            q.bindValue(QStringLiteral(":cr"), int(it.cr));
+            q.bindValue(QStringLiteral(":cr"), int(it.crMask));
             q.bindValue(QStringLiteral(":size"), int(it.size));
             q.bindValue(QStringLiteral(":ldro"), int(it.ldro));
             q.bindValue(QStringLiteral(":iq"), it.iqReverse ? 1 : 0);
@@ -486,7 +486,7 @@ public:
                 it.freqHz = q.value(QStringLiteral("freq_hz")).toUInt();
                 it.sf = quint8(q.value(QStringLiteral("sf")).toUInt());
                 it.bw = quint8(q.value(QStringLiteral("bw")).toUInt());
-                it.cr = quint8(q.value(QStringLiteral("cr")).toUInt());
+                it.crMask = quint8(q.value(QStringLiteral("cr")).toUInt());
                 it.size = quint16(q.value(QStringLiteral("size")).toUInt());
                 it.ldro = quint8(q.value(QStringLiteral("ldro")).toUInt());
                 it.iqReverse = q.value(QStringLiteral("iq_reverse")).toInt() != 0;
@@ -530,7 +530,7 @@ public:
                 it.freqHz = q.value(QStringLiteral("freq_hz")).toUInt();
                 it.sf = quint8(q.value(QStringLiteral("sf")).toUInt());
                 it.bw = quint8(q.value(QStringLiteral("bw")).toUInt());
-                it.cr = quint8(q.value(QStringLiteral("cr")).toUInt());
+                it.crMask = quint8(q.value(QStringLiteral("cr")).toUInt());
                 it.size = quint16(q.value(QStringLiteral("size")).toUInt());
                 it.ldro = quint8(q.value(QStringLiteral("ldro")).toUInt());
                 it.iqReverse = q.value(QStringLiteral("iq_reverse")).toInt() != 0;
