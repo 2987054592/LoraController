@@ -51,6 +51,21 @@ QString crMaskText(quint8 crMask)
     return parts.isEmpty() ? QStringLiteral("无") : parts.join(QLatin1Char('/'));
 }
 
+// 数据长度：库里存起始/终止两个值。
+//   0/0        = 未知（历史导入时命中帧没带长度）→ "-"
+//   终止 > 起始 = 范围（如 1-255）
+//   终止 <= 起始 = 单值
+QString sizeText(quint16 sizeMin, quint16 sizeMax)
+{
+    if (sizeMin == 0 && sizeMax == 0) {
+        return QStringLiteral("-");
+    }
+    if (sizeMax > sizeMin) {
+        return QStringLiteral("%1-%2").arg(sizeMin).arg(sizeMax);
+    }
+    return QString::number(sizeMin);
+}
+
 // 添加时间按毫秒时间戳存，0 表示没有记录（旧库补列前的行）
 QString formatCreatedAt(qint64 ms)
 {
@@ -88,18 +103,25 @@ QVariant templatemonitoraddedmodel::data(const QModelIndex &index, int role) con
     const TemplateMonitorItem &row = m_rows.at(index.row());
 
     if (role == Qt::DisplayRole) {
+        // 扫描导入分两种：真命中（historyType=3，参数实测，有啥填啥）与
+        // 仅 CAD 检出/无帧（historyType=0，解调参数未知）。后者库里只是下发的兜底
+        // 默认值，界面按来源标"未知"，不能拿默认值冒充结论。
+        const bool paramsUnknown = (row.historyType == 0);
         switch (index.column()) {
         case EnableColumn:    return QString();   // 只有勾选框，不显示文字
         case FreqColumn:      return freqText(row.freqHz);
         case BwColumn:        return bwText(row.bw);
         case SfColumn:        return row.sf;
-        case SizeColumn:      return row.size;
-        case NetworkColumn:   return networkText(m_syncWord);
-        case HeaderColumn:    return headerText(row.header);
-        case IqColumn:        return row.iqReverse ? QStringLiteral("是") : QStringLiteral("否");
-        case CrColumn:        return crMaskText(row.crMask);
-        case CrcColumn:       return row.crcEnable ? QStringLiteral("开启")
-                                                   : QStringLiteral("关闭");
+        case SizeColumn:      return sizeText(row.size, row.sizeMax);
+        case NetworkColumn:   return paramsUnknown ? QStringLiteral("-") : networkText(m_syncWord);
+        case HeaderColumn:    return paramsUnknown ? QStringLiteral("-") : headerText(row.header);
+        case IqColumn:        return paramsUnknown ? QStringLiteral("-")
+                                                  : (row.iqReverse ? QStringLiteral("是")
+                                                                   : QStringLiteral("否"));
+        case CrColumn:        return paramsUnknown ? QStringLiteral("-") : crMaskText(row.crMask);
+        case CrcColumn:       return paramsUnknown ? QStringLiteral("-")
+                                                  : (row.crcEnable ? QStringLiteral("开启")
+                                                                   : QStringLiteral("关闭"));
         case CreatedAtColumn: return formatCreatedAt(row.createdAt);
         default:              return QVariant();
         }
@@ -240,7 +262,8 @@ void templatemonitoraddedmodel::sort(int column, Qt::SortOrder order)
             case SfColumn:
                 return a.sf < b.sf;
             case SizeColumn:
-                return a.size < b.size;
+                // 起始相同再按终止比，保证范围行与单值行的先后稳定
+                return a.size != b.size ? a.size < b.size : a.sizeMax < b.sizeMax;
             case HeaderColumn:
                 return a.header < b.header;
             case IqColumn:

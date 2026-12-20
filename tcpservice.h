@@ -25,7 +25,7 @@ signals:
     void clientConnected(ConnectionId id, const QString &peer);
     void clientDisconnected(ConnectionId id);
     void messageReceived(ConnectionId id, const LoraMessage &msg);
-    void protocolError(ConnectionId id, int type);
+    void protocolError(ConnectionId id, int type, int payloadLen);
     void listenError(const QString &errorString);
 
 private slots:

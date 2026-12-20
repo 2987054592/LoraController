@@ -4,6 +4,7 @@
 #include "dataservice.h"
 
 #include <QCheckBox>
+#include <QDoubleSpinBox>
 #include <QMessageBox>
 #include <QSpinBox>
 
@@ -67,10 +68,15 @@ void TemplateChannelEditDialog::initUi()
     ui->label->setText(QStringLiteral("设备id - %1").arg(m_chip.deviceId));
     ui->label_2->setText(QStringLiteral("芯片id - %1").arg(m_chip.chip));
 
-    ui->spinBox_2->setRange(1, 2000);        // 起始频率 MHz
-    ui->spinBox_3->setRange(1, 2000);        // 终止频率 MHz
-    ui->spinBox_2->setValue(433);
-    ui->spinBox_3->setValue(434);
+    // 起始/终止频率按 MHz 录入，允许小数（433.125MHz 这类频点是常用值）：
+    // 3 位小数 = 1kHz 分辨率，步进 0.001MHz，库内统一换算成 Hz 存储。
+    for (QDoubleSpinBox *box : { ui->spinBox_2, ui->spinBox_3 }) {
+        box->setDecimals(3);
+        box->setRange(1.0, 2000.0);
+        box->setSingleStep(0.001);
+    }
+    ui->spinBox_2->setValue(433.0);
+    ui->spinBox_3->setValue(434.0);
 
     // 4 个 BW 组的步进（kHz）：上限 1000kHz 已覆盖整个频段的最小步长需求
     for (QSpinBox *box : { ui->spinBox, ui->spinBox_4, ui->spinBox_5, ui->spinBox_6 }) {
@@ -165,8 +171,8 @@ void TemplateChannelEditDialog::loadChannel()
     }
     m_existedEnable = ch.isEnable;
 
-    ui->spinBox_2->setValue(int(ch.freqStartHz / kMHz));
-    ui->spinBox_3->setValue(int(ch.freqStopHz / kMHz));
+    ui->spinBox_2->setValue(double(ch.freqStartHz) / double(kMHz));
+    ui->spinBox_3->setValue(double(ch.freqStopHz) / double(kMHz));
 
     const bool on[kBwGroups] = {
         ch.ch500kEnable, ch.ch250kEnable, ch.ch125kEnable, ch.ch625kEnable
@@ -195,8 +201,9 @@ TemplateScanChannel TemplateChannelEditDialog::buildChannel() const
     ch.deviceId = m_chip.deviceId;
     ch.chip = m_chip.chip;
     ch.isEnable = m_existedEnable;
-    ch.freqStartHz = quint32(ui->spinBox_2->value()) * kMHz;
-    ch.freqStopHz  = quint32(ui->spinBox_3->value()) * kMHz;
+    // MHz(小数) → Hz：四舍五入到 1Hz，避免二进制小数在 *1e6 后差几百 Hz
+    ch.freqStartHz = quint32(qRound64(ui->spinBox_2->value() * double(kMHz)));
+    ch.freqStopHz  = quint32(qRound64(ui->spinBox_3->value() * double(kMHz)));
 
     if (m_groups.size() < 4) {
         return ch;

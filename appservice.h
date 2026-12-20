@@ -72,6 +72,12 @@ public:
     qint64 submitMonitorScan(const RxLaunch &launch);
     qint64 submitGuard(const RxLaunch &launch);
     qint64 submitTx(const TxLaunch &launch);
+    // 直连发射：不建任务、不排队、不占会话，直接把 TX_REQ 发到指定设备/芯片。
+    // 用于"一边让某颗芯片持续发包、一边跑模板会话"的测试场景；
+    // 停止用 stopTxDirect。返回值只代表帧是否发出，不代表固件 ACK。
+    bool sendTxDirect(DeviceId id, const TxRequest &req,
+                      std::function<void(bool ok, int errorCode)> cb = nullptr);
+    bool stopTxDirect(DeviceId id, quint8 chip);
     // 开局只传一种任务列表，类型由模板决定；升级任务由运行时按命中频点派生。
     bool startTemplate(const TaskTemplate &tpl, const QList<ScanLaunch> &launches);
     bool startTemplate(const TaskTemplate &tpl, const QList<RxLaunch> &launches);

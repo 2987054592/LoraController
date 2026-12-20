@@ -58,9 +58,12 @@ void TemplateMonitorHistoryWidget::initTable()
     m_model = new templatemonitorhistorymodel(this);
     ui->tableView->bindModel(m_model);
 
-    // 列宽与行高由 CTable::fitToContents 按内容量（见 loadPage），
-    // 总宽不够时出横向滚动条，而不是把字压成省略号
-    ui->tableView->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    // 列宽/行高由 CTable 按内容自动算（显示、缩放、翻页都会重算），这里只声明时间列
+    ui->tableView->setTimeColumns({ templatemonitorhistorymodel::FirstCaptureColumn,
+                                    templatemonitorhistorymodel::LastCaptureColumn });
+
+    // Tag 是命中帧的 IRQ 位图，只在详情弹窗里展示（主列表列已经很宽，不再多一列）
+    ui->tableView->setColumnHidden(templatemonitorhistorymodel::TagColumn, true);
 
     ui->tableView->setOperations({
         { commonoperation::Detail, QStringLiteral("查看详情") },
@@ -124,10 +127,12 @@ monitorHistoryRow TemplateMonitorHistoryWidget::toViewRow(const MonitorHistoryRo
     view.bw                 = row.bw;
     view.sf_bit             = row.sfBit;
     view.level              = row.level;
+    view.tag                = row.tag;
     view.first_capture_time = quint64(row.firstCaptureMs);
     view.last_capture_time  = quint64(row.lastCaptureMs);
     view.hit_count          = row.hitCount;
     view.detect_count       = row.frameCnt;
+    view.confirmed          = row.confirmed;
     view.sync_word          = m_syncWord;
     view.header             = headerFor(row);
     view.cr                 = row.cr;
@@ -218,18 +223,31 @@ void TemplateMonitorHistoryWidget::addToTemplate(int row)
     }
 
     if (record->dataType == 0) {
-        // 扫描行导入：只有频点/带宽/SF，解调参数未知 → 待遍历条目
-        //（模板启动时该条目建 MonitorScanTask，任务内逐 CR 试收确认）
-        item.historyType = 0;
-        item.crMask = 0x0F;                 // 4 个 CR 全试
-        item.size = 255;                    // 扫描不带 size；确认后由升级链回填
+        if (record->confirmed) {
+            // 扫描真命中（RX 解出帧、参数实测）：按确认值落固定监测条目，只试命中的那一个 CR
+            item.historyType = 3;           // 3=扫描命中导入（参数已确认）
+            item.crMask = (record->cr >= 1 && record->cr <= 4)
+                    ? quint8(1u << (record->cr - 1))
+                    : quint8(0x0F);
+            item.size = record->size;       // 命中帧带 data_len → 长度实测值
+            item.sizeMax = record->size;
+        } else {
+            // 仅 CAD 检出（无帧，参数未知）→ 待遍历条目
+            //（模板启动时该条目建 MonitorScanTask，任务内逐 CR 试收确认）
+            item.historyType = 0;
+            item.crMask = 0x0F;             // 4 个 CR 全试
+            item.size = 0;                  // 没解出帧：长度未知，展示为 "-"
+            item.sizeMax = 0;
+        }
     } else {
         // 重点监测/控守行导入：参数已确认（命中帧实测）→ 固定监测，只试命中的那一个 CR
         item.historyType = 1;
         item.crMask = (record->cr >= 1 && record->cr <= 4)
                 ? quint8(1u << (record->cr - 1))
                 : quint8(0x0F);
-        item.size = record->size ? record->size : quint16(255);
+        // 命中帧没带长度时同样按未知落 0/0（不要拿 255 当哨兵，否则与真实 255 分不开）
+        item.size = record->size;
+        item.sizeMax = record->size;
     }
     item.crcEnable = record->crc != 0;
     item.iqReverse = record->iq != 0;
@@ -282,9 +300,7 @@ void TemplateMonitorHistoryWidget::loadPage()
         m_model->clearRows();
         m_totalCount = 0;
         ui->widget_2->setPageRange(1, 1);
-        // 空表也按表头量一次：否则列宽会停在上一次的取值上，看着像没刷新
-        ui->tableView->fitToContents({ templatemonitorhistorymodel::FirstCaptureColumn,
-                                       templatemonitorhistorymodel::LastCaptureColumn });
+        // 清空也会触发模型 reset，CTable 会自动按表头重算一次列宽，无需手工调用
         return;
     }
 
@@ -316,9 +332,6 @@ void TemplateMonitorHistoryWidget::loadPage()
     m_model->setRows(rows);
     // 跳页框的取值与总页数跟着走（越界已在这里夹紧）
     ui->widget_2->setPageRange(m_page, pageCount());
-    // 行集合变了，操作列按钮刚被重建，按内容与按钮尺寸重算列宽与行高
-    ui->tableView->fitToContents({ templatemonitorhistorymodel::FirstCaptureColumn,
-                                   templatemonitorhistorymodel::LastCaptureColumn });
 }
 
 bool TemplateMonitorHistoryWidget::save()

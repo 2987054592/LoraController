@@ -6,6 +6,33 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
+
+namespace {
+
+// 老库补列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加列，
+// 这里按 PRAGMA table_info 检查，缺列才 ALTER，已有表结构原样不动。
+bool ensureColumn(QSqlQuery &q, const QString &table, const QString &column,
+                  const QString &definition)
+{
+    if (!q.exec(QStringLiteral("PRAGMA table_info(%1)").arg(table))) {
+        return false;
+    }
+    bool exists = false;
+    while (q.next()) {
+        if (q.value(1).toString().compare(column, Qt::CaseInsensitive) == 0) {
+            exists = true;
+            break;
+        }
+    }
+    if (exists) {
+        return true;
+    }
+    return q.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3")
+                      .arg(table, column, definition));
+}
+
+} // namespace
+
 DataManager::DataManager(QObject *parent)
     : QObject(parent)
 {
@@ -182,7 +209,9 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_monitor_profile ("
 //   freq_hz / sf / bw       频点（Hz）/ 扩频因子 / 带宽（4=125K 5=250K 6=500K）
 //   cr                      编码率位图：bit0=CR1 … bit3=CR4（15=4 个 CR 全试；
 //                           单位=固定参数直接监测，多位=任务内逐个 CR 遍历确认）
-//   size                    数据长度（1..255；隐式头模式下即 pkt_len）
+//   size                    数据长度起始值（1..255；0=未知，历史导入时命中帧没带长度；
+//                           隐式头模式下即 pkt_len）
+//   size_max                数据长度终止值（<= size 视为单值；0/0 = 未知）
 //   iq_reverse              IQ 翻转
 //   crc_enable              CRC 开关
 //   header                  头类型：0=显式 1=隐式
@@ -199,6 +228,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_monitor ("
                "bw INTEGER NOT NULL DEFAULT 4,"
                "cr INTEGER NOT NULL DEFAULT 15,"
                "size INTEGER NOT NULL DEFAULT 255,"
+               "size_max INTEGER NOT NULL DEFAULT 0,"
                "iq_reverse INTEGER NOT NULL DEFAULT 0,"
                "crc_enable INTEGER NOT NULL DEFAULT 0,"
                "header INTEGER NOT NULL DEFAULT 0,"
@@ -247,6 +277,11 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_guard ("
             return false;
         }
     }
+    // 配置库的老表升级（新建库已带上这些列，这里是给已有 loraSystem.db 补列）
+    if (!ensureColumn(q, QStringLiteral("template_monitor"), QStringLiteral("size_max"),
+                      QStringLiteral("INTEGER NOT NULL DEFAULT 0"))) {
+        return false;
+    }
     return true;
 }
 
@@ -278,8 +313,9 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS task_record ("
                "summary TEXT NOT NULL DEFAULT '')"),
 
 // ================= 数据域 =================
-// 三张命中表同构（下位机命中帧 61B 的字段全量落库），差异只有 payload 列：
-//   guard_data / primary_monitor_data 多一列 payload（控守捕获、重点监测历史都要展示采集数据）。
+// 三张命中表同构（下位机命中帧的字段全量落库），三张表都带 payload 列：
+//   scan_data / primary_monitor_data / guard_data 的详情都要展示采集数据。
+//   （早期 scan_data 缺 payload 列，导致扫描详情恒显示"无采集数据"，已补齐）
 // 归属模型（2026-12-18 拍板，对齐 New）：命中表只挂 task_id，不冗余 template_id——
 //   模板/时间范围的归属解析统一走 task_record（会话注册表），命中表是纯数据。
 // 关联写入：同一任务内同设备同芯片同频点同 BW 的多次命中归并成一行：
@@ -291,11 +327,13 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS task_record ("
 //   freq_hz / bw       命中频点 / 带宽
 //   sf                 覆盖的 SF 集合位图
 //   cr/ldro/crc/header/iq   命中帧自带的 RX 参数（升级链的确认结果）
-//   size               发送方包长（命中帧 data_len；扫描段 0，仅 primary_monitor_data 落列）
+//   confirmed          是否真命中（1=RX 解出帧、参数实测；0=仅 CAD 检出/参数未知）
+//   size               发送方包长（命中帧 data_len；仅 CAD 检出/未解析为 0）
 //   rssi / snr         信号强度 / 信噪比
 //   level              电平（dBm）：直接取下位机上报的 RSSI
 //   tag                命中帧 tag（IRQ 位图）
 //   frame_cnt          下位机累计命中帧数
+//   payload            原始负载（命中帧 data[] 的前 data_len 字节；仅 CAD 检出时为空）
 //   captured_at        最后捕获时间戳（ms，上位机时钟——固件 last_seen_ms 是开机毫秒不可直接用）
 QStringLiteral("CREATE TABLE IF NOT EXISTS scan_data ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -310,6 +348,8 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS scan_data ("
                "crc INTEGER NOT NULL DEFAULT 0,"
                "header INTEGER NOT NULL DEFAULT 0,"
                "iq INTEGER NOT NULL DEFAULT 0,"
+               "confirmed INTEGER NOT NULL DEFAULT 0,"
+               "size INTEGER NOT NULL DEFAULT 0,"
                "rssi INTEGER NOT NULL DEFAULT 0,"
                "snr INTEGER NOT NULL DEFAULT 0,"
                "level INTEGER NOT NULL DEFAULT 0,"
@@ -317,9 +357,10 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS scan_data ("
                "frame_cnt INTEGER NOT NULL DEFAULT 0,"
                "first_capture_time INTEGER NOT NULL DEFAULT 0,"
                "last_capture_time INTEGER NOT NULL DEFAULT 0,"
-               "hit_count INTEGER NOT NULL DEFAULT 1)"),
+               "hit_count INTEGER NOT NULL DEFAULT 1,"
+               "payload BLOB NOT NULL DEFAULT x'')"),
 
-// ---- primary_monitor_data：重点扫描/重点监测命中（结构与 scan_data 相同，多 payload/size 两列）----
+// ---- primary_monitor_data：重点扫描/重点监测命中（结构与 scan_data 相同）----
 QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_data ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                "task_id INTEGER NOT NULL DEFAULT -1,"
@@ -333,6 +374,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_data ("
                "crc INTEGER NOT NULL DEFAULT 0,"
                "header INTEGER NOT NULL DEFAULT 0,"
                "iq INTEGER NOT NULL DEFAULT 0,"
+               "confirmed INTEGER NOT NULL DEFAULT 0,"
                "size INTEGER NOT NULL DEFAULT 0,"
                "rssi INTEGER NOT NULL DEFAULT 0,"
                "snr INTEGER NOT NULL DEFAULT 0,"
@@ -344,7 +386,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_data ("
                "hit_count INTEGER NOT NULL DEFAULT 1,"
                "payload BLOB NOT NULL DEFAULT x'')"),
 
-// ---- guard_data：控守捕获（结构与 scan_data 相同，多一列 payload 原始载荷）----
+// ---- guard_data：控守捕获（结构与 scan_data 相同）----
 QStringLiteral("CREATE TABLE IF NOT EXISTS guard_data ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                "task_id INTEGER NOT NULL DEFAULT -1,"
@@ -358,6 +400,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS guard_data ("
                "crc INTEGER NOT NULL DEFAULT 0,"
                "header INTEGER NOT NULL DEFAULT 0,"
                "iq INTEGER NOT NULL DEFAULT 0,"
+               "confirmed INTEGER NOT NULL DEFAULT 0,"
                "rssi INTEGER NOT NULL DEFAULT 0,"
                "snr INTEGER NOT NULL DEFAULT 0,"
                "level INTEGER NOT NULL DEFAULT 0,"
@@ -395,6 +438,22 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS tx_record ("
         if (!q.exec(sql)) {
             return false;
         }
+    }
+    // 数据域老库升级：三张命中表补 confirmed 列（真命中/仅 CAD 检出的区分依据）。
+    // 老库行没有这个信息，统一按 0（未知）处理，与"未命中"同一展示口径。
+    // scan_data 另补 size 列：扫描命中帧自带 data_len，老库缺列只能按 0（未知）展示。
+    // scan_data 再补 payload 列：扫描详情也要展示原始负载（老库无此列，统一按空 BLOB 起步）。
+    if (!ensureColumn(q, QStringLiteral("scan_data"), QStringLiteral("confirmed"),
+                      QStringLiteral("INTEGER NOT NULL DEFAULT 0"))
+        || !ensureColumn(q, QStringLiteral("scan_data"), QStringLiteral("size"),
+                         QStringLiteral("INTEGER NOT NULL DEFAULT 0"))
+        || !ensureColumn(q, QStringLiteral("scan_data"), QStringLiteral("payload"),
+                         QStringLiteral("BLOB NOT NULL DEFAULT x''"))
+        || !ensureColumn(q, QStringLiteral("primary_monitor_data"), QStringLiteral("confirmed"),
+                         QStringLiteral("INTEGER NOT NULL DEFAULT 0"))
+        || !ensureColumn(q, QStringLiteral("guard_data"), QStringLiteral("confirmed"),
+                         QStringLiteral("INTEGER NOT NULL DEFAULT 0"))) {
+        return false;
     }
     return true;
 }

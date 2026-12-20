@@ -9,7 +9,6 @@
 
 #include <QCheckBox>
 #include <QHash>
-#include <QHeaderView>
 #include <QMessageBox>
 #include <QSpinBox>
 
@@ -90,26 +89,13 @@ void TemplateScanWidget::initTable()
             this, &TemplateScanWidget::onHistoryRowActivated);
 }
 
-/* 两张表列宽一致：启用列定宽居中（勾选框才不会随拉伸漂移、也不会串到 ID 列），
- * 操作列定宽（按钮不被挤压，点击区域完整），中间两列 ID 吃满剩余宽度。
- * withEnable=false 的表格（在线表）直接隐藏启用列。 */
+/* 两张表列宽与行高都由 CTable 按内容自动算（显示、缩放、翻页都会重算）；
+ * 这里只把启用列隐藏（在线表）并挂上勾选框委托。 */
 void TemplateScanWidget::bindChannelTable(CTable *table, templatechannelmodel *model,
                                           bool withEnable)
 {
     model->setEnableColumnVisible(withEnable);
     table->bindModel(model);
-
-    // 行高固定：默认行高常常压得比按钮还矮，按钮下半截被裁掉，
-    // 看着"点了没反应"。给足高度，按钮与勾选框的命中区才是完整的。
-    table->verticalHeader()->setDefaultSectionSize(36);
-
-    QHeaderView *header = table->horizontalHeader();
-    header->setSectionResizeMode(templatechannelmodel::EnableColumn, QHeaderView::Fixed);
-    header->resizeSection(templatechannelmodel::EnableColumn, 72);
-    header->setSectionResizeMode(templatechannelmodel::McuColumn, QHeaderView::Stretch);
-    header->setSectionResizeMode(templatechannelmodel::ChipColumn, QHeaderView::Stretch);
-    header->setSectionResizeMode(templatechannelmodel::OperationColumn, QHeaderView::Fixed);
-    header->resizeSection(templatechannelmodel::OperationColumn, 96);
 
     if (withEnable) {
         table->setItemDelegateForColumn(templatechannelmodel::EnableColumn,

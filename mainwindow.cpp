@@ -95,6 +95,54 @@ void MainWindow::initTcp() {
         qDebug() << "设备握手完成, 真实ID:" << id;
     });
 
+    // [临时测试] TCP 连接成功（握手拿到真实 ID）后，自动向 device=1 / chip=1 下发一路 TX：
+    //   433.125MHz / SF8 / 125K / CR 4/5 / CRC 关 / IQ 正常 / -6dBm / "HELLO" / 间隔 200ms。
+    // 走 sendTxDirect（直连下发）：不建任务、不排队、不占会话，
+    // 因此模板照常可以启动，两边互不干扰。测完用 stopTxDirect(1, 1) 收尾。
+    // 验证完成后删除本段。
+    connect(m_appService, &AppService::deviceBound, this, [this](DeviceId id) {
+        static bool txTestSent = false;
+        if (id != 1 || txTestSent) {
+            return;
+        }
+        txTestSent = true;
+
+        TxRequest req;
+        req.chip = 1;
+        req.freqHz = 433125000;             // 433.125 MHz
+        req.sf = 8;                         // SF8
+        req.bw = 0x04;                      // 0x04 = 125K
+        req.cr = 1;                         // 1 = 4/5
+        req.ldro = 0;
+        req.crc = 0;                        // 0 = CRC 关
+        req.header = 0;                     // 显式头
+        req.iq = 0;                         // 0 = IQ 正常（不反转）
+        req.txDbm = -6;                     // 发射功率 -6 dBm
+        req.intervalMs = 200;               // 发送间隔 200ms
+        req.payload = QByteArray("HELLO");
+
+        qDebug() << "[TEST][TX] 直连下发 device=" << id << "chip=" << req.chip
+                 << "freq=" << req.freqHz
+                 << "sf=" << req.sf
+                 << "bw=" << req.bw << "(125K)"
+                 << "cr=" << req.cr << "(4/5)"
+                 << "crc=" << req.crc << "(off)"
+                 << "iq=" << req.iq << "(normal)"
+                 << "txDbm=" << req.txDbm
+                 << "intervalMs=" << req.intervalMs
+                 << "payload=" << req.payload;
+
+        const bool sent = m_appService->sendTxDirect(id, req,
+            [](bool ok, int errorCode) {
+                if (ok) {
+                    qDebug() << "[TEST][TX] 固件已受理 TX 任务（ACK ok），开始按间隔循环发送";
+                } else {
+                    qDebug() << "[TEST][TX] 固件拒绝 TX 任务 errorCode=" << errorCode;
+                }
+            });
+        qDebug() << "[TEST][TX] TX_REQ 帧下发" << (sent ? "成功" : "失败（设备未绑定/链路不可用）");
+    });
+
     // 监听失败可见化：此前 listenError 四层转发到 AppService 后无任何消费者
     connect(m_appService, &AppService::listenError, this, [this](const QString &err) {
         ToastDialog::showToast(QStringLiteral("TCP 监听失败：%1").arg(err), false, this);

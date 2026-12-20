@@ -2,6 +2,7 @@
 #include "tcptransport.h"
 
 #include <QtEndian>
+#include <QDebug>
 #include <cstring>
 
 namespace {
@@ -9,7 +10,7 @@ namespace {
 constexpr int kHeaderSize  = 8;
 constexpr int kResultSize  = 3;
 constexpr int kMinFrameLen = kHeaderSize + kResultSize;
-// 上限保护：当前最大载荷 121B（CH_STATUS），留足余量防脏数据把缓冲撑爆
+// 上限保护：当前最大载荷 284B（HIT 命中帧，data[255]），留足余量防脏数据把缓冲撑爆
 constexpr int kMaxFrameLen = 2048;
 // MCU 魔数 0x5678 的小端字节
 constexpr uchar kMagicByte0 = 0x78;
@@ -110,11 +111,16 @@ void TcpService::onDataReceived(ConnectionId id, const QByteArray &raw)
         msg.connId = id;
         QByteArray payload;
         if (!parseFrame(frame, &msg, &payload)) {
-            emit protocolError(id, -1);
+            emit protocolError(id, -1, frame.size());
             continue;
         }
         if (!decodePayload(&msg, payload)) {
-            emit protocolError(id, static_cast<int>(msg.type));
+            // 打印实际 payload 尺寸与头部字节：固件结构一旦改动，这里能直接看出
+            // 是少了尾部扩展字段还是多/少了填充，无需抓包。
+            qDebug() << "[DECODE-FAIL] type=" << static_cast<int>(msg.type)
+                     << "frame=" << frame.size() << "payload=" << payload.size()
+                     << "head=" << payload.left(12).toHex(' ');
+            emit protocolError(id, static_cast<int>(msg.type), payload.size());
             continue;
         }
         emit messageReceived(id, msg);

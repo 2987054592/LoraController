@@ -167,6 +167,7 @@ struct MonitorHistoryRow {
     qint64  lastCaptureMs = 0;
     quint32 hitCount = 0;
     int     dataType = 1;   // 数据来源（统一历史视图）：0=扫描 1=重点监测 2=控守
+    bool    confirmed = false;  // 是否真命中（RX 解出帧，参数实测）：false=仅 CAD 检出/无帧
     quint16 size = 0;       // 数据长度（发送方包长；重点监测=命中帧 data_len 确认值，扫描段恒 0）
     QByteArray payload;     // 采集数据（最近一次非空的原始负载，可能为空）
 };

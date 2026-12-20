@@ -27,6 +27,30 @@
     <number>0</number>
    </property>
    <item>
+    <layout class="QHBoxLayout" name="summaryLayout">
+     <item>
+      <widget class="QLabel" name="captureCountLabel">
+       <property name="text">
+        <string>捕获次数</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="summarySpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+    </layout>
+   </item>
+   <item>
     <widget class="CTable" name="tableView"/>
    </item>
    <item>

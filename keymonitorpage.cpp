@@ -10,7 +10,6 @@
 #include "toastdialog.h"
 
 #include <QDateTime>
-#include <QHeaderView>
 
 KeyMonitorPage::KeyMonitorPage(QWidget *parent)
     : QWidget(parent)
@@ -38,10 +37,9 @@ void KeyMonitorPage::initTable()
     connect(ui->tableView, &CTable::operationClicked,
             this, &KeyMonitorPage::onOperationClicked);
 
-    // 11 列都是短文本，均分即可；时间列被压窄时由 ToolTip 给全文
-    QHeaderView *header = ui->tableView->horizontalHeader();
-    header->setStretchLastSection(false);
-    header->setSectionResizeMode(QHeaderView::Stretch);
+    // 列宽由 CTable 按内容自动算，这里只声明时间列（按完整时间戳兜宽）
+    ui->tableView->setTimeColumns({ keymonitormodel::FirstCaptureColumn,
+                                    keymonitormodel::LastCaptureColumn });
 }
 
 void KeyMonitorPage::setAppService(AppService *service)

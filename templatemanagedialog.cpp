@@ -12,7 +12,6 @@
 
 #include <QComboBox>
 #include <QDateTime>
-#include <QHeaderView>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -62,10 +61,7 @@ void TemplateManagerDialog::initTable()
     m_model = new templatemodel(this);
     ui->tableView->bindModel(m_model);
 
-    // 勾选列定宽居中：避免它被 Stretch 拉得和名称列一样宽，看着像“跑到别的列去了”
-    ui->tableView->horizontalHeader()->setSectionResizeMode(
-                templatemodel::ShortcutColumn, QHeaderView::Fixed);
-    ui->tableView->horizontalHeader()->resizeSection(templatemodel::ShortcutColumn, 96);
+    // 列宽由 CTable 按内容自动算（勾选列不会再被拉得和名称列一样宽）
     ui->tableView->setItemDelegateForColumn(templatemodel::ShortcutColumn,
                                             new CenteredCheckDelegate(ui->tableView));
     ui->tableView->setOperations({

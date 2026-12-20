@@ -6,6 +6,9 @@
 #include "taskmanager.h"
 #include "tcpmanager.h"
 
+#include <QDebug>
+#include <QElapsedTimer>
+
 namespace {
 
 /* 固件逻辑芯片号（cmd.chip）：1=SX1262，5=LLCC68，见 LoraStruct.h 的芯片号约定。
@@ -302,6 +305,17 @@ qint64 AppService::submitTx(const TxLaunch &launch)
     return m_tasks ? m_tasks->submitTx(launch) : 0;
 }
 
+bool AppService::sendTxDirect(DeviceId id, const TxRequest &req,
+                              std::function<void(bool, int)> cb)
+{
+    return m_devices && m_devices->sendTx(id, req, std::move(cb));
+}
+
+bool AppService::stopTxDirect(DeviceId id, quint8 chip)
+{
+    return m_devices && m_devices->stopTx(id, chip);
+}
+
 bool AppService::startTemplate(const TaskTemplate &tpl,
                                const QList<ScanLaunch> &launches)
 {
@@ -412,6 +426,11 @@ bool AppService::startTemplate(ITaskParamSource *src, qint64 templateId,
 
 qint64 AppService::startTemplateById(qint64 templateId, QString *error)
 {
+    // 一键启动整条链路（查库 + 建任务 + 下发）都在 GUI 线程同步跑，
+    // 这里按阶段打耗时，便于定位"点一下卡一下"的具体环节。
+    QElapsedTimer stage;
+    stage.start();
+
     const auto fail = [error](const QString &msg) {
         if (error) {
             *error = msg;
@@ -431,7 +450,12 @@ qint64 AppService::startTemplateById(qint64 templateId, QString *error)
         return fail(QStringLiteral("无可用候选芯片（扫描条目未登记芯片 / 设备全离线）"));
     }
 
+    const qint64 tChips = stage.elapsed();
     const bool ok = startTemplate(m_data->paramSource(), templateId, chips, error);
+    const qint64 tStart = stage.elapsed();
+    qDebug() << "[START-COST] tpl=" << templateId << "候选查询(ms)=" << tChips
+             << "装载+建任务+下发(ms)=" << (tStart - tChips)
+             << "总计(ms)=" << tStart << "ok=" << ok;
     return ok ? templateId : 0;
 }
 

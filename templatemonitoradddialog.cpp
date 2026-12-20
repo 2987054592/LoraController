@@ -5,6 +5,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -75,8 +76,11 @@ TemplateMonitorAddDialog::~TemplateMonitorAddDialog()
  * CR 勾选框拼位图（bit0=CR1…bit3=CR4）、可选头 0=显式 1=隐式。 */
 void TemplateMonitorAddDialog::initUi()
 {
-    ui->spinBox->setRange(1, 2000);          // 频率 MHz
-    ui->spinBox->setValue(433);
+    // 频率按 MHz 录入、允许小数（3 位小数 = 1kHz 分辨率），库内统一存 Hz
+    ui->spinBox->setDecimals(3);
+    ui->spinBox->setRange(1.0, 2000.0);
+    ui->spinBox->setSingleStep(0.001);
+    ui->spinBox->setValue(433.0);
 
     ui->comboBox->addItem(QStringLiteral("125K"), 4);
     ui->comboBox->addItem(QStringLiteral("250K"), 5);
@@ -157,27 +161,28 @@ void TemplateMonitorAddDialog::onConfirm()
         return;
     }
 
-    const quint32 freqHz = quint32(ui->spinBox->value()) * kMHz;
+    const quint32 freqHz = quint32(qRound64(ui->spinBox->value() * double(kMHz)));
     const quint8 bw = quint8(ui->comboBox->currentData().toInt());
     const quint8 sf = quint8(ui->comboBox_3->currentData().toInt());
     const bool header = (ui->comboBox_4->currentData().toInt() != 0);
 
     QList<TemplateMonitorItem> items = m_service->loadMonitorItems(m_templateId, true);
-    for (int size = sizeMin; size <= sizeMax; ++size) {
-        TemplateMonitorItem item;
-        item.templateId = m_templateId;
-        item.isEnable = true;
-        item.freqHz = freqHz;
-        item.bw = bw;
-        item.sf = sf;
-        item.crMask = crMask;
-        item.size = quint16(size);
-        item.iqReverse = ui->checkBox->isChecked();
-        item.crcEnable = ui->checkBox_2->isChecked();
-        item.header = header;
-        item.historyType = -1;          // -1=手工添加
-        items.append(item);
-    }
+    // 长度按范围整体落一条（起始/终止两列）；固件 pkt_len 是单值，
+    // 展开成逐长度下发由参数源在启动时完成
+    TemplateMonitorItem item;
+    item.templateId = m_templateId;
+    item.isEnable = true;
+    item.freqHz = freqHz;
+    item.bw = bw;
+    item.sf = sf;
+    item.crMask = crMask;
+    item.size = quint16(sizeMin);
+    item.sizeMax = quint16(sizeMax);
+    item.iqReverse = ui->checkBox->isChecked();
+    item.crcEnable = ui->checkBox_2->isChecked();
+    item.header = header;
+    item.historyType = -1;          // -1=手工添加
+    items.append(item);
 
     if (!m_service->saveMonitorItems(m_templateId, items)) {
         QMessageBox::warning(this, QStringLiteral("添加失败"),

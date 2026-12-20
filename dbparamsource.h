@@ -99,7 +99,10 @@ public:
         for (const TemplateMonitorItem &it : m_ts->loadMonitorItems(templateId, false)) {
             if (bitCount(it.crMask) <= 1)
                 continue;   // 单一 CR 的条目走 monitorLaunches（固定参数监测）
-            out.append(itemToLaunch(it, sw));
+            const QList<RxLaunch> launches = itemToLaunches(it, sw);
+            for (const RxLaunch &l : launches) {
+                out.append(l);
+            }
         }
         return out;
     }
@@ -114,7 +117,10 @@ public:
         for (const TemplateMonitorItem &it : m_ts->loadMonitorItems(templateId, false)) {
             if (bitCount(it.crMask) != 1)
                 continue;
-            out.append(itemToLaunch(it, sw));
+            const QList<RxLaunch> launches = itemToLaunches(it, sw);
+            for (const RxLaunch &l : launches) {
+                out.append(l);
+            }
         }
         return out;
     }
@@ -238,11 +244,11 @@ private:
         req.cr        = it.cr;
         req.ldro      = 0;
         req.crc       = it.crcEnable ? 1 : 0;
-        req.pktLen    = quint8(it.size);
-        req.syncWord  = syncWord;               // 同步字为模板级
-        req.header    = it.header ? 1 : 0;
+        req.pktLen    = it.size > 0 ? quint8(it.size) : quint8(255);  // 0=未知按最大包长收
+        req.syncWord  = syncWord;              // 同步字为模板级（条目表不再存）
+        req.header    = it.header ? 1 : 0;    // 0=显式 1=隐式（与固件一致）
         req.iq        = it.iqReverse ? 1 : 0;
-        req.execTimes = execTimes;      // 0=无限轮次（来自 template_guard_profile）
+        req.execTimes = 1;
         return req;
     }
 
@@ -251,6 +257,26 @@ private:
         RxLaunch launch;
         launch.req = itemToRequest(it, syncWord);
         return launch;   // candidates 由调用方回填
+    }
+
+    // 长度范围展开：条目表存"起始/终止"两个值，固件 pkt_len 是单值，
+    // 所以一个范围条目在这里展开成多条 launch（每条一个长度）。
+    // 未知长度（0/0）不展开，按最大包长 255 收（与升级基底一致）。
+    static QList<RxLaunch> itemToLaunches(const TemplateMonitorItem &it, quint16 syncWord)
+    {
+        QList<RxLaunch> out;
+        const int sizeMin = int(it.size);
+        const int sizeMax = int(it.sizeMax);
+        if (sizeMin <= 0 || sizeMax <= sizeMin) {
+            out.append(itemToLaunch(it, syncWord));
+            return out;
+        }
+        for (int size = sizeMin; size <= sizeMax; ++size) {
+            RxLaunch launch = itemToLaunch(it, syncWord);
+            launch.req.pktLen = quint8(size);
+            out.append(launch);
+        }
+        return out;
     }
 
     static RxLaunch itemToLaunch(const TemplateGuardItem &it, quint16 execTimes,

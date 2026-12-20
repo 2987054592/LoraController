@@ -4,15 +4,12 @@
 #include "ctable.h"
 
 #include <QFontDatabase>
-#include <QHeaderView>
 
 namespace {
 
 // 弹窗尺寸占父窗口的比例：详情是"一张表 + 一段 HEX"，比默认的 0.8 收一点
-constexpr qreal kDialogSizeRatio = 0.6;
+constexpr qreal kDialogSizeRatio = 0.9;
 
-constexpr int kRowHeight = 32;
-constexpr int kMinColumnWidth = 80;
 constexpr int kPayloadHeight = 120;
 
 } // namespace
@@ -32,6 +29,7 @@ TemplateMonitorHistoryDetailDialog::TemplateMonitorHistoryDetailDialog(
     setSizeRatio(kDialogSizeRatio);
 
     initTable();
+    initSummary();
     initPayload();
 }
 
@@ -41,18 +39,26 @@ TemplateMonitorHistoryDetailDialog::~TemplateMonitorHistoryDetailDialog()
 }
 
 /* 复用主表的模型：列定义、SF/频率/时间的格式化完全一致，不必再维护第二套。
- * 操作列只是主表放按钮用的占位列，详情里没有按钮，隐藏掉。 */
+ * 操作列只是主表放按钮用的占位列；"最后捕获"与"捕获次数"在详情里不需要
+ *（时间只看首次捕获，次数提到顶部标签），一并隐藏。 */
 void TemplateMonitorHistoryDetailDialog::initTable()
 {
     m_model->setRows(splitBySf(m_row));
     ui->tableView->bindModel(m_model);
-    ui->tableView->verticalHeader()->setDefaultSectionSize(kRowHeight);
     ui->tableView->setColumnHidden(templatemonitorhistorymodel::OperationColumn, true);
+    ui->tableView->setColumnHidden(templatemonitorhistorymodel::LastCaptureColumn, true);
+    ui->tableView->setColumnHidden(templatemonitorhistorymodel::CaptureCountColumn, true);
 
-    QHeaderView *header = ui->tableView->horizontalHeader();
-    header->setSectionResizeMode(QHeaderView::Stretch);
-    header->setMinimumSectionSize(kMinColumnWidth);
-    ui->tableView->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    // 列宽/行高由 CTable 按内容自动算（显示时会按弹窗最终尺寸重算），这里只声明时间列；
+    // 频率这类窄列也不会被表头文字压成省略号
+    ui->tableView->setTimeColumns({ templatemonitorhistorymodel::FirstCaptureColumn });
+}
+
+/* 捕获次数是这组信号（同频同 BW 同 SF）的累计值，拆成多个 SF 行时每行都一样，
+ * 放在表里反而重复，提到顶部标签展示 */
+void TemplateMonitorHistoryDetailDialog::initSummary()
+{
+    ui->captureCountLabel->setText(QStringLiteral("捕获次数：%1").arg(m_row.hit_count));
 }
 
 void TemplateMonitorHistoryDetailDialog::initPayload()

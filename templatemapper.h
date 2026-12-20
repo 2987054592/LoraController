@@ -248,10 +248,10 @@ public:
         QSqlQuery q(m_db);
         q.prepare(QStringLiteral(
             "INSERT INTO template_monitor ("
-            "template_id, is_enable, freq_hz, sf, bw, cr, size, "
+            "template_id, is_enable, freq_hz, sf, bw, cr, size, size_max, "
             "iq_reverse, crc_enable, header, history_type, history_id, created_at) "
             "VALUES ("
-            ":tid, :en, :freq, :sf, :bw, :cr, :size, "
+            ":tid, :en, :freq, :sf, :bw, :cr, :size, :sizemax, "
             ":iq, :crc, :hd, :ht, :hid, :created)"));
         const qint64 now = QDateTime::currentMSecsSinceEpoch();   // 落库时间在 Mapper 生成
         for (const TemplateMonitorItem &it : items) {
@@ -262,6 +262,7 @@ public:
             q.bindValue(QStringLiteral(":bw"), int(it.bw));
             q.bindValue(QStringLiteral(":cr"), int(it.crMask));
             q.bindValue(QStringLiteral(":size"), int(it.size));
+            q.bindValue(QStringLiteral(":sizemax"), int(it.sizeMax));
             q.bindValue(QStringLiteral(":iq"), it.iqReverse ? 1 : 0);
             q.bindValue(QStringLiteral(":crc"), it.crcEnable ? 1 : 0);
             q.bindValue(QStringLiteral(":hd"), it.header ? 1 : 0);
@@ -505,6 +506,7 @@ private:
             it.bw = quint8(q.value(QStringLiteral("bw")).toUInt());
             it.crMask = quint8(q.value(QStringLiteral("cr")).toUInt());
             it.size = quint16(q.value(QStringLiteral("size")).toUInt());
+            it.sizeMax = quint16(q.value(QStringLiteral("size_max")).toUInt());
             it.iqReverse = q.value(QStringLiteral("iq_reverse")).toInt() != 0;
             it.crcEnable = q.value(QStringLiteral("crc_enable")).toInt() != 0;
             it.header = q.value(QStringLiteral("header")).toInt() != 0;

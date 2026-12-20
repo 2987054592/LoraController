@@ -68,6 +68,12 @@ QString headerText(bool header)
     return header ? QStringLiteral("隐式") : QStringLiteral("显式");
 }
 
+// tag 是命中帧的 IRQ 位图，按 16 进制展示（与固件寄存器口径一致）
+QString tagText(quint16 tag)
+{
+    return QStringLiteral("0x%1").arg(tag, 4, 16, QLatin1Char('0'));
+}
+
 // 数据类型文本（统一历史视图的来源标识）
 QString typeText(int dataType)
 {
@@ -113,9 +119,10 @@ QVariant templatemonitorhistorymodel::data(const QModelIndex &index, int role) c
     const monitorHistoryRow &row = m_rows.at(index.row());
 
     if (role == Qt::DisplayRole) {
-        // 扫描行（dataType=0）不解调，同步头/网络/可选头/检测次数均无意义 → 显示 "-"
+        // 扫描分两种：真命中（confirmed，参数实测，有啥显示啥）与仅 CAD 检出（无帧，
+        // 参数未知）。只有后者才按"未知"处理——同步头/网络/可选头/检测次数均无实测值 → "-"
         //（对齐 New signal_model 的展示规则：数据层带全套，界面按来源选择性显示）
-        const bool isScan = (row.dataType == 0);
+        const bool unknown = (row.dataType == 0 && !row.confirmed);
         switch (index.column()) {
         case DataTypeColumn:      return typeText(row.dataType);
         case FreqColumn:          return QString::number(row.freq_hz / 1000000.0, 'f', 3) + " MHz";
@@ -125,14 +132,16 @@ QVariant templatemonitorhistorymodel::data(const QModelIndex &index, int role) c
         case FirstCaptureColumn:  return formatCaptureTime(row.first_capture_time);
         case LastCaptureColumn:   return formatCaptureTime(row.last_capture_time);
         case CaptureCountColumn:  return row.hit_count;
-        case DetectCountColumn:   return isScan ? QVariant(QStringLiteral("-"))
-                                                : QVariant(row.detect_count);
-        case SyncWordColumn:      return isScan ? QVariant(QStringLiteral("-"))
-                                                : QVariant(syncText(row.sync_word));
-        case NetworkColumn:       return isScan ? QVariant(QStringLiteral("-"))
-                                                : QVariant(networkText(row));
-        case HeaderColumn:        return isScan ? QVariant(QStringLiteral("-"))
-                                                : QVariant(headerText(row.header));
+        case DetectCountColumn:   return unknown ? QVariant(QStringLiteral("-"))
+                                                 : QVariant(row.detect_count);
+        case SyncWordColumn:      return unknown ? QVariant(QStringLiteral("-"))
+                                                 : QVariant(syncText(row.sync_word));
+        case NetworkColumn:       return unknown ? QVariant(QStringLiteral("-"))
+                                                 : QVariant(networkText(row));
+        case HeaderColumn:        return unknown ? QVariant(QStringLiteral("-"))
+                                                 : QVariant(headerText(row.header));
+        case TagColumn:           return unknown ? QVariant(QStringLiteral("-"))
+                                                 : QVariant(tagText(row.tag));
         default:                  return QVariant();
         }
     }
@@ -168,6 +177,7 @@ QVariant templatemonitorhistorymodel::headerData(int section, Qt::Orientation or
     case SyncWordColumn:     return "同步头";
     case NetworkColumn:      return "网络";
     case HeaderColumn:       return "可选头";
+    case TagColumn:          return "Tag";
     case OperationColumn:    return "操作";
     }
     return QVariant();
@@ -243,6 +253,7 @@ void templatemonitorhistorymodel::sort(int column, Qt::SortOrder order)
             case SyncWordColumn:     return a.sync_word < b.sync_word;
             case NetworkColumn:      return networkText(a) < networkText(b);
             case HeaderColumn:       return a.header < b.header;
+            case TagColumn:          return a.tag < b.tag;
             default:                 return false;
             }
         });

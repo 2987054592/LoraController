@@ -21,17 +21,19 @@ struct monitorHistoryRow {
     quint8     bw = 0;                  // 带宽编码：4=125K 5=250K 6=500K
     quint16    sf_bit = 0;              // SF 位图：bit0=SF5 … bit7=SF12（命中表写库口径）
     qint16     level = 0;               // 电平（dBm，取下位机上报的 RSSI）
+    quint16    tag = 0;                 // 命中帧 tag（IRQ 位图，详情里按 16 进制展示）
     quint64    first_capture_time = 0;  // 首次捕获（ms 时间戳，0=无记录）
     quint64    last_capture_time = 0;   // 最后捕获（ms 时间戳，0=无记录）
     quint32    hit_count = 0;           // 捕获次数（库里的 hit_count）
-    quint32    detect_count = 0;        // 检测次数（库里的 frame_cnt；扫描行显示 "-"）
-    quint16    sync_word = 0x3444;      // 同步头（模板级网络同步字，命中帧不带；扫描行显示 "-"）
+    quint32    detect_count = 0;        // 检测次数（库里的 frame_cnt；扫描未命中行显示 "-"）
+    bool       confirmed = false;       // 是否真命中（RX 解出帧、参数实测）：扫描未命中为 false
+    quint16    sync_word = 0x3444;      // 同步头（模板级网络同步字，命中帧不带；扫描未命中行显示 "-"）
     QString    network;                 // 网络；留空时按同步字惯例推导（见 networkText）
-    bool       header = false;          // 可选头：false=显式头 true=隐式头（扫描行显示 "-"）
+    bool       header = false;          // 可选头：false=显式头 true=隐式头（扫描未命中行显示 "-"）
     QByteArray payload;                 // 采集数据（原始载荷，按 HEX 显示）
     // 解调参数/数据长度不参与展示，只给"添加到模板"复制条目用（条目要完整 RX 参数）
     quint8     cr = 1;                  // 单值 1..4
-    quint16    size = 255;              // 数据长度（发送方包长；扫描行无此值，导入时取默认 255）
+    quint16    size = 0;                // 数据长度（发送方包长；0=未知，扫描未命中/命中帧没带长度）
     quint8     crc = 0;                 // 0=关 1=开
     quint8     iq = 0;                  // 0=不反转 1=反转
 };
@@ -53,6 +55,7 @@ public:
         SyncWordColumn,         // 同步头
         NetworkColumn,          // 网络
         HeaderColumn,           // 可选头
+        TagColumn,              // 命中帧 tag（IRQ 位图；主列表隐藏，详情里展示）
         OperationColumn,        // 操作列（视图放按钮用，模型只提供表头）
         ColumnCount = OperationColumn + 1
     };

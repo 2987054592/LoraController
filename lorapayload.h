@@ -9,7 +9,9 @@
 
 #define LORA_DYN_MAX_GROUP  4
 #define LORA_DYN_MAX_SF     8
-#define LORA_TX_PAYLOAD_MAX 32
+// 载荷定长上限（与下位机 rx_active_buf/上位机定长对齐）：255 = LoRa 单包载荷硬上限，
+// TX_REQ / HIT 帧与两处 runtime 缓冲统一按此定长
+#define LORA_TX_PAYLOAD_MAX 255
 
 #pragma pack(push, 1)
 
@@ -141,10 +143,10 @@ static_assert(sizeof(lora_ap_cad_cfg_req_t) == 8, "cad cfg must be 8B");
 static_assert(sizeof(lora_ap_cad_req_t)   == 80,  "cad req must be 80B");
 static_assert(sizeof(lora_ap_mg_req_t)    == 17,  "mg req must be 17B");
 static_assert(sizeof(lora_ap_stop_req_t)  == 1,   "stop req must be 1B");
-static_assert(sizeof(lora_ap_tx_req_t)    == 48,  "tx req must be 48B");
+static_assert(sizeof(lora_ap_tx_req_t)    == 271, "tx req must be 271B");
 static_assert(sizeof(lora_ap_tx_stat_t)   == 13,  "tx stat must be 13B");
 static_assert(sizeof(lora_ap_stat_t)      == 30,  "stat must be 30B");
-static_assert(sizeof(lora_ap_hit_t)       == 61,  "hit must be 61B");
+static_assert(sizeof(lora_ap_hit_t)       == 284, "hit must be 284B");
 static_assert(sizeof(lora_ap_ch_status_t) == 121, "ch status must be 121B");
 
 #endif // LORAPAYLOAD_H

@@ -17,8 +17,8 @@
 // 与 TemplateMapper 同一形态：短生命期实例（Service 租借连接后构造），无业务逻辑、不管事务。
 //
 //   TaskRecordMapper   —— task_record（会话记录）
-//   ScanDataMapper     —— scan_data（盲扫命中）
-//   MonitorDataMapper  —— primary_monitor_data（重点扫描/重点监测命中）
+//   ScanDataMapper     —— scan_data（盲扫命中，含 payload）
+//   MonitorDataMapper  —— primary_monitor_data（重点扫描/重点监测命中，含 payload）
 //   GuardDataMapper    —— guard_data（控守捕获，含 payload）
 //   TxDataMapper       —— tx_record（发射记录）
 //
@@ -51,6 +51,8 @@ inline void bindInValues(QSqlQuery &q, const QList<qint64> &ids, const QString &
 // 命中帧字段统一绑定（三张命中表同构）。
 // sf 列存"SF 覆盖位图"（bit n = SF(n+5)，覆盖固件 SF5~SF12），
 // 这样同频同 BW 的多次命中可以用 sf = sf | :sf 合并成一条（关联写入）。
+// confirmed 列：1=真命中（kind=1，RX 解出帧、参数实测）0=仅 CAD 检出/未知。
+// 用 MAX 合并（见各 mapper），一次真命中即把整组升级为已确认，不会退回疑似。
 inline void bindHit(QSqlQuery &q, const HitSummary &hit)
 {
     q.bindValue(QStringLiteral(":dev"),  int(hit.id));
@@ -69,6 +71,23 @@ inline void bindHit(QSqlQuery &q, const HitSummary &hit)
     q.bindValue(QStringLiteral(":level"), int(hit.level));
     q.bindValue(QStringLiteral(":tag"),  int(hit.tag));
     q.bindValue(QStringLiteral(":fc"),   int(hit.frameCnt));
+    q.bindValue(QStringLiteral(":conf"), (hit.kind == 1) ? 1 : 0);
+}
+
+// payload 绑定的空值归一：CAD 检出（kind=2）没有采集数据，HitSummary::payload 是
+// QByteArray()（null 数组），Qt 的 SQLite 驱动会把 null QByteArray 绑成 SQL NULL，
+// 而三张命中表的 payload 列都是 NOT NULL——INSERT 会被约束直接拒掉，现象就是
+// "只有 RX 解出帧的命中能落库"。INSERT 里统一用 COALESCE(:pay, x'') 兜住 NULL
+//（见各 mapper 的 INSERT 语句）；UPDATE 里的 length(:pay)>0 判断对 NULL 天然安全。
+
+// 写库失败不能静默：约束冲突（如 payload NOT NULL）只让 exec 返回 false，
+// 之前没有任何日志，表现成"某类命中就是进不了库"，只能靠比对库内容才发现。
+inline bool execOrWarn(QSqlQuery &q, const char *what)
+{
+    if (q.exec())
+        return true;
+    qWarning() << "[HitMapper]" << what << "失败:" << q.lastError().text();
+    return false;
 }
 
 // 同任务同设备同芯片同频点同 BW 的合并键（只查本表）
@@ -148,6 +167,7 @@ inline QList<MonitorHistoryRow> readMonitorHistoryRows(QSqlQuery &q)
         r.lastCaptureMs  = q.value(QStringLiteral("last_capture_time")).toLongLong();
         r.hitCount       = quint32(q.value(QStringLiteral("hit_count")).toUInt());
         r.dataType       = q.value(QStringLiteral("dataType")).toInt();   // 统一视图：0=扫描 1=重点监测 2=控守
+        r.confirmed      = q.value(QStringLiteral("confirmed")).toInt() != 0;
         r.size           = quint16(q.value(QStringLiteral("size")).toUInt());
         r.payload        = q.value(QStringLiteral("payload")).toByteArray();   // 采集数据（可能为空）
         out.append(r);
@@ -267,23 +287,32 @@ public:
         QSqlQuery q(m_db);
         if (rowId > 0) {
             // 关联写入：同频同 BW 的重复命中 → 合并 SF 位图 + 累加次数 + 刷新末次时间
+            // payload 与监测表同口径：空载荷不覆盖已有载荷（CAD 检出那次没有采集数据）
             q.prepare(QStringLiteral(
                 "UPDATE scan_data SET sf=sf|:sf, cr=:cr, ldro=:ldro, crc=:crc, header=:hd, iq=:iq, "
                 "rssi=:rssi, snr=:snr, level=:level, tag=:tag, frame_cnt=:fc, "
+                "confirmed=MAX(confirmed, :conf), "
+                "size=CASE WHEN :size<>0 THEN :size ELSE size END, "
+                "payload=CASE WHEN length(:pay)>0 THEN :pay ELSE payload END, "
                 "last_capture_time=:cap, hit_count=hit_count+1 WHERE id=:id"));
             recorddetail::bindHit(q, hit);
+            q.bindValue(QStringLiteral(":size"), int(hit.dataLen));
+            q.bindValue(QStringLiteral(":pay"), hit.payload);
             q.bindValue(QStringLiteral(":cap"), capturedAtMs);
             q.bindValue(QStringLiteral(":id"), rowId);
             return q.exec();
         }
         q.prepare(QStringLiteral(
             "INSERT INTO scan_data (task_id, device_id, chip, freq_hz, bw, sf, "
-            "cr, ldro, crc, header, iq, rssi, snr, level, tag, frame_cnt, "
+            "cr, ldro, crc, header, iq, confirmed, size, rssi, snr, level, tag, frame_cnt, payload, "
             "first_capture_time, last_capture_time, hit_count) "
             "VALUES (:task, :dev, :chip, :freq, :bw, :sf, "
-            ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :level, :tag, :fc, :cap, :cap, 1)"));
+            ":cr, :ldro, :crc, :hd, :iq, :conf, :size, :rssi, :snr, :level, :tag, :fc, "
+            "COALESCE(:pay, x''), :cap, :cap, 1)"));
         q.bindValue(QStringLiteral(":task"), taskId);
         recorddetail::bindHit(q, hit);
+        q.bindValue(QStringLiteral(":size"), int(hit.dataLen));
+        q.bindValue(QStringLiteral(":pay"),  hit.payload);
         q.bindValue(QStringLiteral(":cap"),  capturedAtMs);
         return q.exec();
     }
@@ -342,6 +371,7 @@ public:
             q.prepare(QStringLiteral(
                 "UPDATE primary_monitor_data SET sf=sf|:sf, cr=:cr, ldro=:ldro, crc=:crc, "
                 "header=:hd, iq=:iq, "
+                "confirmed=MAX(confirmed, :conf), "
                 "size=CASE WHEN :size<>0 THEN :size ELSE size END, "
                 "rssi=CASE WHEN :rssi<>0 THEN :rssi ELSE rssi END, "
                 "snr=CASE WHEN :snr<>0 THEN :snr ELSE snr END, "
@@ -358,10 +388,11 @@ public:
         }
         q.prepare(QStringLiteral(
             "INSERT INTO primary_monitor_data (task_id, device_id, chip, freq_hz, bw, sf, "
-            "cr, ldro, crc, header, iq, size, rssi, snr, level, tag, frame_cnt, payload, "
+            "cr, ldro, crc, header, iq, confirmed, size, rssi, snr, level, tag, frame_cnt, payload, "
             "first_capture_time, last_capture_time, hit_count) "
             "VALUES (:task, :dev, :chip, :freq, :bw, :sf, "
-            ":cr, :ldro, :crc, :hd, :iq, :size, :rssi, :snr, :level, :tag, :fc, :pay, :cap, :cap, 1)"));
+            ":cr, :ldro, :crc, :hd, :iq, :conf, :size, :rssi, :snr, :level, :tag, :fc, "
+            "COALESCE(:pay, x''), :cap, :cap, 1)"));
         q.bindValue(QStringLiteral(":task"), taskId);
         recorddetail::bindHit(q, hit);
         q.bindValue(QStringLiteral(":size"), int(hit.dataLen));
@@ -421,9 +452,12 @@ public:
                                                           taskId, hit);
         QSqlQuery q(m_db);
         if (rowId > 0) {
+            // payload 与另两张命中表同口径：空载荷不覆盖已有载荷
             q.prepare(QStringLiteral(
                 "UPDATE guard_data SET sf=sf|:sf, cr=:cr, ldro=:ldro, crc=:crc, header=:hd, iq=:iq, "
-                "rssi=:rssi, snr=:snr, level=:level, tag=:tag, frame_cnt=:fc, payload=:pay, "
+                "rssi=:rssi, snr=:snr, level=:level, tag=:tag, frame_cnt=:fc, "
+                "payload=CASE WHEN length(:pay)>0 THEN :pay ELSE payload END, "
+                "confirmed=MAX(confirmed, :conf), "
                 "last_capture_time=:cap, hit_count=hit_count+1 WHERE id=:id"));
             recorddetail::bindHit(q, hit);
             q.bindValue(QStringLiteral(":pay"), payload);
@@ -433,10 +467,11 @@ public:
         }
         q.prepare(QStringLiteral(
             "INSERT INTO guard_data (task_id, device_id, chip, freq_hz, bw, sf, "
-            "cr, ldro, crc, header, iq, rssi, snr, level, tag, frame_cnt, payload, "
+            "cr, ldro, crc, header, iq, confirmed, rssi, snr, level, tag, frame_cnt, payload, "
             "first_capture_time, last_capture_time, hit_count) "
             "VALUES (:task, :dev, :chip, :freq, :bw, :sf, "
-            ":cr, :ldro, :crc, :hd, :iq, :rssi, :snr, :level, :tag, :fc, :pay, :cap, :cap, 1)"));
+            ":cr, :ldro, :crc, :hd, :iq, :conf, :rssi, :snr, :level, :tag, :fc, "
+            "COALESCE(:pay, x''), :cap, :cap, 1)"));
         q.bindValue(QStringLiteral(":task"), taskId);
         recorddetail::bindHit(q, hit);
         q.bindValue(QStringLiteral(":pay"),  payload);
@@ -573,8 +608,8 @@ private:
     // ============ 绑定机制说明（2026-12-18 实测教训） ============
     // 全部用位置占位符（?），SQL 字符串与绑定值严格按出现顺序同步生成。
     // 不用命名占位符的原因：QSQLITE 在 exec 时校验"语句参数个数 == 绑定值个数"，
-    // 命名方案下三段占位符集合不同（扫描段没有 payload 子查询），多余绑定值
-    // 触发 "Parameter count mismatch"，整个查询静默失败——Python 模拟（sqlite3
+    // 命名方案下三段占位符集合随段内子查询变化（早期扫描段没有 payload 子查询），
+    // 多余绑定值触发 "Parameter count mismatch"，整个查询静默失败——Python 模拟（sqlite3
     // 忽略多余命名参数）查得通、Qt 里查不出来，两边行为不一致最难排查。
 
     // task 过滤：AND <alias>.task_id IN (?,?,...)；值按出现顺序追加进 values
@@ -592,7 +627,7 @@ private:
         return QStringLiteral(" AND %1.task_id IN (%2)").arg(alias, marks.join(','));
     }
 
-    // 最近一次非空载荷子查询（重点监测/控守段用；扫描段无载荷概念，段外直接给 NULL）
+    // 最近一次非空载荷子查询（三段通用：scan_data 也已落 payload 列）
     // 注意结尾必须带空格：后面直接拼 "FROM ..."，少空格会拼出 "payloadFROM" 导致语法错误
     static QString payloadSub(const QString &table, const QList<qint64> &taskIds,
                               QList<qint64> *values)
@@ -605,32 +640,31 @@ private:
     }
 
     // 单段查询。三段列清单必须完全一致：
-    //   size 只有 primary_monitor_data 有列 → 其余两段用字面量 0 占位；
-    //   payload 扫描段为 NULL；
-    //   解调参数列（cr/crc/iq/header）三表都有，照常带出——扫描行是否显示
-    //   由 UI 按 dataType 决定（对齐 New"数据层带全套、界面选择显示"）。
+    //   size 只有 scan_data / primary_monitor_data 有列（命中帧 data_len）→ guard_data 用字面量 0 占位；
+    //   解调参数列（cr/crc/iq/header/confirmed）三表都有，照常带出——扫描行是否显示
+    //   由 UI 按 dataType + confirmed 决定（对齐 New"数据层带全套、界面选择显示"）。
+    //   rssi/snr/tag 也必须带出：readMonitorHistoryRows 按列名回读，缺列会刷
+    //   "QSqlQuery::value: unknown field name" 告警，取到的值恒为 0。
     QString segmentSql(const QString &table, int dataType,
                        const QList<qint64> &taskIds, QList<qint64> *values) const
     {
-        const QString sizeExpr = (dataType == 1) ? QStringLiteral("MAX(d.size)")
-                                                 : QStringLiteral("0");
+        const QString sizeExpr = (dataType == 2) ? QStringLiteral("0")
+                                                 : QStringLiteral("MAX(d.size)");
         QString sql = QStringLiteral(
             "SELECT MAX(d.id) AS id, MAX(d.device_id) AS device_id, MAX(d.chip) AS chip, "
             "d.freq_hz, d.bw, d.sf, "
-            "MAX(d.level) AS level, SUM(d.hit_count) AS hit_count, "
+            "MAX(d.level) AS level, MAX(d.rssi) AS rssi, MAX(d.snr) AS snr, MAX(d.tag) AS tag, "
+            "SUM(d.hit_count) AS hit_count, "
             "MAX(d.frame_cnt) AS frame_cnt, "
             "MIN(d.first_capture_time) AS first_capture_time, "
             "MAX(d.last_capture_time) AS last_capture_time, "
             "MAX(d.cr) AS cr, MAX(d.ldro) AS ldro, MAX(d.crc) AS crc, "
-            "MAX(d.header) AS header, MAX(d.iq) AS iq, %1 AS size, "
+            "MAX(d.header) AS header, MAX(d.iq) AS iq, MAX(d.confirmed) AS confirmed, "
+            "%1 AS size, "
             "%2 AS dataType, ").arg(sizeExpr, QString::number(dataType));
 
         // 载荷子查询在 SELECT 列表里：它的 ? 先出现，绑定值先收集
-        if (dataType == 0) {
-            sql += QStringLiteral("NULL AS payload ");       // 扫描行无载荷概念
-        } else {
-            sql += payloadSub(table, taskIds, values);
-        }
+        sql += payloadSub(table, taskIds, values);
 
         // WHERE 的 ? 后出现，绑定值后收集——与 SQL 里 ? 的物理顺序严格一致
         sql += QStringLiteral("FROM %1 d WHERE 1=1%2 GROUP BY d.freq_hz, d.bw, d.sf")

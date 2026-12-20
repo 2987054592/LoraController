@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <QDateTime>
+#include <QDebug>
 #include <QTimer>
 
 namespace {
@@ -26,6 +27,14 @@ DeviceManager::DeviceManager(TcpService *service, QObject *parent)
             this, &DeviceManager::onClientDisconnected);
     connect(m_service, &TcpService::messageReceived,
             this, &DeviceManager::onMessageReceived);
+
+    // 解码/拆帧失败此前无人监听，命中帧尺寸对不上时会静默丢弃，无法定位。
+    connect(m_service, &TcpService::protocolError, this,
+            [](ConnectionId id, int type, int payloadLen) {
+                qDebug() << "[PROTO-ERR] conn=" << id << "type=" << type
+                         << "payload=" << payloadLen
+                         << "（帧长或 payload 尺寸与协议结构不符）";
+            });
 
     // ACK 超时兜底：pending 只靠 onAck 一次性匹配清理，设备"在线但不响应"
     // 时 seq 会被永久占用（queryDeviceInfo 回调永不触发、seq 逐渐耗尽）。

@@ -16,6 +16,9 @@ ScanDetectPage::ScanDetectPage(QWidget *parent)
     InitPagehelper();
     InitUi();
     ui->scanTable->bindModel(m_scanModel);
+    // 列宽由 CTable 按内容自动算，这里只声明时间列（按完整时间戳兜宽）
+    ui->scanTable->setTimeColumns({ lorascanmodel::FirstCaptureColumn,
+                                    lorascanmodel::FinallyCaptureColumn });
     ui->scanTable->setOperations({
         { commonoperation::Detail, "详情" },
         { commonoperation::Delete, "删除" },

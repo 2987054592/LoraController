@@ -53,9 +53,8 @@ void TemplateMonitorAddedWidget::initTable()
     m_model = new templatemonitoraddedmodel(this);
     ui->tableView->bindModel(m_model);
 
-    // 列宽与行高由 CTable::fitToContents 按内容量（见 loadPage），
-    // 总宽不够时出横向滚动条，而不是把字压成省略号
-    ui->tableView->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    // 列宽/行高由 CTable 按内容自动算（显示、缩放、翻页都会重算），这里只声明时间列
+    ui->tableView->setTimeColumns({ templatemonitoraddedmodel::CreatedAtColumn });
 
     ui->tableView->setOperations({
         { commonoperation::Delete, QStringLiteral("删除") },
@@ -137,8 +136,7 @@ void TemplateMonitorAddedWidget::loadPage()
         m_model->clearRows();
         m_totalCount = 0;
         ui->widget->setPageRange(1, 1);
-        // 空表也按表头量一次：否则列宽会停在上一次的取值上，看着像没刷新
-        ui->tableView->fitToContents({ templatemonitoraddedmodel::CreatedAtColumn });
+        // 清空也会触发模型 reset，CTable 会自动按表头重算一次列宽，无需手工调用
         return;
     }
 
@@ -163,8 +161,6 @@ void TemplateMonitorAddedWidget::loadPage()
     m_model->setRows(rows);
     // 跳页框的取值与总页数跟着走（越界已在这里夹紧）
     ui->widget->setPageRange(m_page, pageCount());
-    // 行集合变了，操作列按钮刚被重建，按内容与按钮尺寸重算列宽与行高
-    ui->tableView->fitToContents({ templatemonitoraddedmodel::CreatedAtColumn });
 }
 
 void TemplateMonitorAddedWidget::onOperationClicked(int row, const commonoperation &operation)

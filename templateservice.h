@@ -84,11 +84,12 @@ struct TemplateMonitorItem {
     quint8  sf = 8;
     quint8  bw = 4;                 // 4=125K 5=250K 6=500K
     quint8  crMask = 0x0F;          // bit0=CR1 … bit3=CR4
-    quint16 size = 255;
+    quint16 size = 255;             // 数据长度：起始值（0=未知，历史导入时命中帧没带长度）
+    quint16 sizeMax = 0;            // 数据长度：终止值（<= size 视为单值）
     bool    iqReverse = false;
     bool    crcEnable = false;
     bool    header = false;         // 0=显式 1=隐式
-    qint8   historyType = 0;        // 0=扫描导入 1=重点导入 2=控守导入 -1=手工
+    qint8   historyType = 0;        // 0=扫描导入(未命中) 1=重点导入 2=控守导入 3=扫描命中导入 -1=手工
     qint64  historyId = -1;
     qint64  createdAt = 0;          // 添加时间（ms，落库时生成；0=未落库）
 };
