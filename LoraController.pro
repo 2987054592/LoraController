@@ -22,6 +22,7 @@ SOURCES += \
     dataservice.cpp \
     daterangeedit.cpp \
     devicemanager.cpp \
+    hitdetailmodel.cpp \
     deviceservice.cpp \
     devicestatusdialog.cpp \
     guardcapturepage.cpp \
@@ -75,6 +76,7 @@ HEADERS += \
     dataservice.h \
     daterangeedit.h \
     devicemanager.h \
+    hitdetailmodel.h \
     deviceservice.h \
     devicestatusdialog.h \
     guardcapturepage.h \

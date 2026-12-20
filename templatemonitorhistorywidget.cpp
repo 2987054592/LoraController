@@ -26,7 +26,8 @@ TemplateMonitorHistoryWidget::TemplateMonitorHistoryWidget(DataService *service,
     initPageHelper();
     // 左侧任务搜索页：不限模板（-1）——统一历史视图要能勾选扫描/重点监测/控守会话，
     // 按模板过滤会让这些会话根本进不了列表（2026-12-18 用户反馈修正）。
-    // 用户勾选任务后拿到 id 集合，再按这些 id 过滤右侧历史表
+    // 勾选任务后拿到 id 集合，右侧 tableview 展示这些任务的主表命中行
+    // （一行 = 同频同带宽同 SF 的信号）
     ui->taskSearchPage->setTemplateId(-1);
     ui->taskSearchPage->setService(m_service);
     connect(ui->taskSearchPage, &TaskSearchPage::tasksChecked,
@@ -52,7 +53,7 @@ void TemplateMonitorHistoryWidget::setTemplateId(qint64 templateId)
     ui->taskSearchPage->setTemplateId(-1);
 }
 
-/* 历史记录表：11 列数据（SF 列按位图聚合成 "6/7/8" 这样的一行），末尾再挂一列操作按钮 */
+/* 历史记录表：一行 = 主表里的一条信号（单值 SF），末尾挂操作按钮；逐次明细在详情弹窗展开 */
 void TemplateMonitorHistoryWidget::initTable()
 {
     m_model = new templatemonitorhistorymodel(this);
@@ -123,27 +124,29 @@ monitorHistoryRow TemplateMonitorHistoryWidget::toViewRow(const MonitorHistoryRo
     monitorHistoryRow view;
     view.id                 = row.id;
     view.dataType           = row.dataType;
+    view.task_id            = row.taskId;
     view.freq_hz            = row.freqHz;
     view.bw                 = row.bw;
-    view.sf_bit             = row.sfBit;
-    view.level              = row.level;
+    view.sf                 = row.sf;
+    view.rssi               = row.rssi;
+    view.snr                = row.snr;
     view.tag                = row.tag;
     view.first_capture_time = quint64(row.firstCaptureMs);
     view.last_capture_time  = quint64(row.lastCaptureMs);
-    view.hit_count          = row.hitCount;
+    view.capture_count      = row.captureCount;
     view.detect_count       = row.frameCnt;
-    view.confirmed          = row.confirmed;
+    view.rx_confirmed       = row.rxConfirmed;
     view.sync_word          = m_syncWord;
     view.header             = headerFor(row);
     view.cr                 = row.cr;
     view.size               = row.size;
     view.crc                = row.crc;
     view.iq                 = row.iq;
-    view.payload            = row.payload;      // 采集数据：右侧面板直接展示原始载荷
+    view.ldro               = row.ldro;
     return view;
 }
 
-/* 可选头：优先取"同频同带宽且 SF 命中"的那条模板条目，
+/* 可选头：优先取"同频同带宽且 SF 相同"的那条模板条目，
  * 退一步取同频同带宽的第一条；模板里压根没有这条信号时才用库里的值。 */
 bool TemplateMonitorHistoryWidget::headerFor(const MonitorHistoryRow &row) const
 {
@@ -153,8 +156,7 @@ bool TemplateMonitorHistoryWidget::headerFor(const MonitorHistoryRow &row) const
         if (item.freqHz != row.freqHz || item.bw != row.bw) {
             continue;
         }
-        const quint16 sfBit = (item.sf >= 5) ? quint16(1u << (item.sf - 5)) : 0u;
-        if (sfBit != 0 && (row.sfBit & sfBit)) {
+        if (item.sf == row.sf) {
             return item.header;             // SF 也对得上：就是这条条目
         }
         if (!hasSameFreqBw) {
@@ -183,22 +185,23 @@ void TemplateMonitorHistoryWidget::onOperationClicked(int row, const commonopera
     }
 }
 
-/* 详情：主表一行是"同频同 BW 的多个 SF"聚合来的，这里按位图拆成每个 SF 一行。
- * 库里只有这组 SF 的合并值，拆开后各行的频率/带宽/电平/首末捕获/次数共用同一份，
- * 只有 SF 列不同（纯展示，不重查库）。 */
+/* 详情：主表一行对应若干次上报，明细从子表现查（captured_at 升序逐次展开）。
+ * 每次都区分 kind（RX 确认 / CAD 疑似），并展示该次自己的采集数据。 */
 void TemplateMonitorHistoryWidget::showDetail(int row)
 {
     const std::optional<monitorHistoryRow> record = m_model->rowAt(row);
-    if (!record.has_value()) {
+    if (!record.has_value() || !m_service) {
         return;
     }
 
-    TemplateMonitorHistoryDetailDialog dialog(*record, this);
+    const QList<HitDetailRow> details =
+            m_service->monitorHistoryDetails(record->id, record->dataType);
+    TemplateMonitorHistoryDetailDialog dialog(*record, details, this);
     dialog.exec();
 }
 
 /* 把该行命中记录追加成一条重点监测条目（template_monitor）：
- * 频率/带宽/可选头/解调参数照抄；库里 sf 是位图，条目只收单值，取最低置位的那个 SF。
+ * 频率/带宽/SF/可选头/解调参数照抄（主表 sf 已是单值）。
  * 写完发 itemAdded，由外层刷新"已添加"页并切过去。 */
 void TemplateMonitorHistoryWidget::addToTemplate(int row)
 {
@@ -215,15 +218,10 @@ void TemplateMonitorHistoryWidget::addToTemplate(int row)
     item.isEnable = true;
     item.freqHz = record->freq_hz;
     item.bw = record->bw;
-    for (int bit = 0; bit < 8; ++bit) {
-        if (record->sf_bit & (1u << bit)) {
-            item.sf = quint8(bit + 5);      // 命中表位图 bit n = SF(n+5)
-            break;
-        }
-    }
+    item.sf = record->sf;
 
     if (record->dataType == 0) {
-        if (record->confirmed) {
+        if (record->rx_confirmed) {
             // 扫描真命中（RX 解出帧、参数实测）：按确认值落固定监测条目，只试命中的那一个 CR
             item.historyType = 3;           // 3=扫描命中导入（参数已确认）
             item.crMask = (record->cr >= 1 && record->cr <= 4)
@@ -265,17 +263,15 @@ void TemplateMonitorHistoryWidget::addToTemplate(int row)
     emit itemAdded();
 }
 
-/* 删除该行：去重后一行代表"同频同 BW 同 SF"的一组库行，按这组键整组删，删完重查当前页 */
+/* 删除该行：一行 = 主表一条信号，主表行 + 其全部明细一起删，删完重查当前页 */
 void TemplateMonitorHistoryWidget::deleteRow(int row)
 {
     const std::optional<monitorHistoryRow> record = m_model->rowAt(row);
-    if (!record.has_value() || m_templateId <= 0) {
+    if (!record.has_value() || !m_service) {
         return;
     }
 
-    if (!m_service->removeMonitorHistoryGroup(record->freq_hz, record->bw,
-                                              record->sf_bit, m_taskIds,
-                                              record->dataType)) {
+    if (!m_service->removeMonitorHistoryGroup(record->id, record->dataType)) {
         return;
     }
     // 删掉的可能正好是当前页最后一行，总条数变了页数会跟着缩一页，重查一次即可
@@ -294,8 +290,8 @@ void TemplateMonitorHistoryWidget::reload()
 
 void TemplateMonitorHistoryWidget::loadPage()
 {
-    // 没勾选任务就不给数据：本页的命中一律以"已选任务"为范围，
-    // 不做"没选就查整个模板"的兜底（那样用户会误以为数据是这次搜索的结果）
+    // 没勾选任务就不给数据：tableview 只展示左侧所选任务的主表行，
+    // 不做"没选就查全部/整个模板"的兜底
     if (!m_service || m_templateId <= 0 || m_taskIds.isEmpty()) {
         m_model->clearRows();
         m_totalCount = 0;
@@ -313,16 +309,15 @@ void TemplateMonitorHistoryWidget::loadPage()
     }
     m_items = m_service->loadMonitorItems(m_templateId, true);
 
-    // 上面已排除"没选任务"的情况，这里只需按已选任务统计
-    m_totalCount = m_service->monitorHistoryCount(m_templateId, m_taskIds);
+    // 按选中的任务集合查主表（三张主表 UNION ALL，一行 = 同频同带宽同 SF 的信号）
+    m_totalCount = m_service->monitorHistoryCount(m_taskIds);
     m_page = qBound(1, m_page, pageCount());
 
     QList<monitorHistoryRow> rows;
     if (m_totalCount > 0) {
         const QList<MonitorHistoryRow> dbRows =
-                m_service->monitorHistoryPage(m_templateId,
-                                              (m_page - 1) * m_pageSize, m_pageSize,
-                                              m_taskIds);
+                m_service->monitorHistoryPage(m_taskIds,
+                                              (m_page - 1) * m_pageSize, m_pageSize);
         rows.reserve(dbRows.size());
         for (const MonitorHistoryRow &row : dbRows) {
             rows.append(toViewRow(row));

@@ -100,15 +100,16 @@ public:
     // templateId<=0 表示不限模板；返回"最近启动在前"的倒序列表
     QList<TaskRecordInfo> taskRecords(qint64 fromMs, qint64 toMs, qint64 templateId = -1) const;
 
-    // ---- 命中历史查询（三表统一视图：scan/monitor/guard，dataType 区分，SQL 在 HistoryMapper）----
-    // 归属解析在本类完成：taskIds 为空时按 templateId 从 task_record 取该模板全部会话
-    // （含进行中）；非空时用调用方勾选的会话集合。列表按"同频同 BW 同 SF"去重。
-    int monitorHistoryCount(qint64 templateId,
-                            const QList<qint64> &taskIds = QList<qint64>()) const;
-    QList<MonitorHistoryRow> monitorHistoryPage(qint64 templateId, int offset, int limit,
-                                                const QList<qint64> &taskIds = QList<qint64>()) const;
-    bool removeMonitorHistoryGroup(quint32 freqHz, quint8 bw, quint16 sfBit,
-                                   const QList<qint64> &taskIds, int dataType);
+    // ---- 命中历史查询（三张主表 UNION ALL：scan/monitor/guard，dataType 区分，SQL 在 HistoryMapper）----
+    // 按选中的任务 id 集合查询这些任务的主表行（可多选；一行 = 同频点同带宽同 SF 的一条信号，
+    // 不再跨会话去重）；捕获次数（kind=2 明细行数）与是否 RX 确认由明细表统计派生。
+    int monitorHistoryCount(const QList<qint64> &taskIds) const;
+    QList<MonitorHistoryRow> monitorHistoryPage(const QList<qint64> &taskIds,
+                                                int offset, int limit) const;
+    // 某条主表行对应的明细（captured_at 升序逐次展开；dataType 决定查哪张明细表）
+    QList<HitDetailRow> monitorHistoryDetails(qint64 mainId, int dataType) const;
+    // 删除一条信号：主表行 + 其全部明细（dataType 决定删哪对表）
+    bool removeMonitorHistoryGroup(qint64 mainId, int dataType);
 
     // 数据库是否可用（初始化失败时落库静默失败，UI 需要显式提示）
     bool isDbAvailable() const;

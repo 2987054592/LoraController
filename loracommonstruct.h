@@ -140,36 +140,59 @@ struct HitSummary {
     quint8 phase = 0;       // 来源阶段（命中帧自带）：1=SCAN 2=MONITOR 3=GUARD——落库路由按它分流
     quint8 dataLen = 0;     // 收到的负载长度（字节，0=未解析）
     QByteArray payload;     // 收到的原始负载（长度即 dataLen；kind=2 未解出帧时为空）
-    quint16 sfBit = 0;      // SF 覆盖位图（仅数据表回读用：bit n = SF(n+5)；实时路径为 0）
 };
 
-// 命中历史行：primary_monitor_data 的整行回读（数据层返回给 UI 的列表行）。
-// 比 HitSummary 多带 id（删除定位）、首末捕获时间与 hit_count（历史列表要展示的字段）。
+// 命中历史行：主表（scan_data / primary_monitor_data / guard_data）的整行回读。
+// 主表一行 = 一次任务内同频点同带宽同 SF 的一条信号（关联键 task_id + freq_hz + bw + sf）；
+// captureCount / rxConfirmed 由明细表实时统计派生，不落列。
 // 表里没有的展示项（同步字/网络）不在此结构，由上层按模板信息另行注入。
 struct MonitorHistoryRow {
-    qint64  id = -1;
-    DeviceId deviceId = 0;
-    quint8  chip = 0;
+    qint64  id = -1;                // 主表行 id（归哪张表由 dataType 决定）
+    qint64  taskId = -1;
     quint32 freqHz = 0;
     quint8  bw = 0;
-    quint16 sfBit = 0;      // bit n = SF(n+5)
+    quint8  sf = 0;                 // 单值 SF
     quint8  cr = 0;
     quint8  ldro = 0;
     quint8  crc = 0;
     quint8  header = 0;
     quint8  iq = 0;
-    qint16  rssi = 0;
+    qint16  rssi = 0;               // 电平（dBm）：最近一次 kind=1 上报的 RSSI
     qint8   snr = 0;
-    qint16  level = 0;
     quint16 tag = 0;
-    quint32 frameCnt = 0;
+    quint32 frameCnt = 0;           // 检测次数（主表 frame_cnt 快照）
+    quint16 size = 0;               // 数据长度（最近一次 kind=1 确认值；0=未知）
     qint64  firstCaptureMs = 0;
     qint64  lastCaptureMs = 0;
-    quint32 hitCount = 0;
-    int     dataType = 1;   // 数据来源（统一历史视图）：0=扫描 1=重点监测 2=控守
-    bool    confirmed = false;  // 是否真命中（RX 解出帧，参数实测）：false=仅 CAD 检出/无帧
-    quint16 size = 0;       // 数据长度（发送方包长；重点监测=命中帧 data_len 确认值，扫描段恒 0）
-    QByteArray payload;     // 采集数据（最近一次非空的原始负载，可能为空）
+    quint32 captureCount = 0;       // 派生：明细中 kind=2（CAD 疑似）的行数
+    bool    rxConfirmed = false;    // 派生：明细中存在 kind=1（RX 确认）
+    int     dataType = 1;           // 数据来源（统一历史视图）：0=扫描 1=重点监测 2=控守
+};
+
+// 命中明细行：明细表（scan_record / primary_monitor_record / guard_record）的一行 = 一次命中上报。
+// 详情弹窗按 captured_at 升序逐次展开。
+struct HitDetailRow {
+    qint64   id = -1;
+    qint64   mainId = -1;
+    qint64   taskId = -1;
+    DeviceId deviceId = 0;
+    quint8   chip = 0;
+    quint32  freqHz = 0;
+    quint8   bw = 0;
+    quint8   sf = 0;
+    quint8   kind = 0;              // 1=RX 确认 2=CAD 疑似
+    quint8   cr = 0;
+    quint8   ldro = 0;
+    quint8   crc = 0;
+    quint8   header = 0;
+    quint8   iq = 0;
+    quint16  size = 0;
+    qint16   rssi = 0;
+    qint8    snr = 0;
+    quint16  tag = 0;
+    quint32  frameCnt = 0;
+    QByteArray payload;             // 本次上报的原始负载（kind=2 为空）
+    qint64   capturedAtMs = 0;
 };
 
 // 任务/会话记录行：task_record 的整行回读（任务搜索页按启动时间筛选用）。

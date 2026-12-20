@@ -285,7 +285,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_guard ("
     return true;
 }
 
-// ================= 数据库（loraData.db，5 表） =================
+// ================= 数据库（loraData.db，1 会话表 + 3 主表 + 3 明细表 + 1 发射表） =================
 
 bool DataManager::createDataTables(const QSqlDatabase &db)
 {
@@ -313,33 +313,24 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS task_record ("
                "summary TEXT NOT NULL DEFAULT '')"),
 
 // ================= 数据域 =================
-// 三张命中表同构（下位机命中帧的字段全量落库），三张表都带 payload 列：
-//   scan_data / primary_monitor_data / guard_data 的详情都要展示采集数据。
-//   （早期 scan_data 缺 payload 列，导致扫描详情恒显示"无采集数据"，已补齐）
-// 归属模型（2026-12-18 拍板，对齐 New）：命中表只挂 task_id，不冗余 template_id——
+// 命中存储拆成"主表 + 明细表"两层（扫描/重点监测/控守三个模式各一对同构表）：
+//   主表   scan_data / primary_monitor_data / guard_data
+//   明细表 scan_record / primary_monitor_record / guard_record
+// 归属模型（2026-12-18 拍板）：主表与明细表都只挂 task_id，不冗余 template_id——
 //   模板/时间范围的归属解析统一走 task_record（会话注册表），命中表是纯数据。
-// 关联写入：同一任务内同设备同芯片同频点同 BW 的多次命中归并成一行：
-//   sf      = 位图 OR（bit0=SF5 … bit7=SF12）
-//   hit_count = 累加；first/last_capture_time = 首末捕获时间；cr/tag 取最新一次
-//   rssi / level / snr = 取最近一次"非 0"的上报值（RX 命中帧不带 RSSI，不能把 CAD 的电平冲成 0）
-//   payload = 取最近一次非空的原始负载
-//   device_id / chip   命中来源设备与芯片（DeviceId = MCU 真实 ID）
-//   freq_hz / bw       命中频点 / 带宽
-//   sf                 覆盖的 SF 集合位图
-//   cr/ldro/crc/header/iq   命中帧自带的 RX 参数（升级链的确认结果）
-//   confirmed          是否真命中（1=RX 解出帧、参数实测；0=仅 CAD 检出/参数未知）
-//   size               发送方包长（命中帧 data_len；仅 CAD 检出/未解析为 0）
-//   rssi / snr         信号强度 / 信噪比
-//   level              电平（dBm）：直接取下位机上报的 RSSI
-//   tag                命中帧 tag（IRQ 位图）
-//   frame_cnt          下位机累计命中帧数
-//   payload            原始负载（命中帧 data[] 的前 data_len 字节；仅 CAD 检出时为空）
-//   captured_at        最后捕获时间戳（ms，上位机时钟——固件 last_seen_ms 是开机毫秒不可直接用）
+//
+// 主表：一行 = 同一任务内同频点同带宽同 SF 的"信号"（关联键 (task_id, freq_hz, bw, sf)）。
+//   sf                 单值 SF（不再用位图）
+//   cr/ldro/crc/header/iq/size/rssi/snr/tag/frame_cnt
+//                      最近一次 kind=1（RX 确认）上报的快照；kind=2 不覆盖这些字段
+//   first/last_capture_time  首次/最后捕获时间（任何 kind 都刷新 last）
+//   不存 hit_count（捕获次数由明细表 kind=2 行数统计得出）、不存 confirmed（由明细是否含 kind=1 派生）、
+//   不存 level（与 rssi 重复）、不存 payload / device_id / chip（只在明细表）
+//   主表列：id, task_id, freq_hz, bw, sf, cr, ldro, crc, header, iq, size, rssi, snr, tag,
+//           frame_cnt, first_capture_time, last_capture_time
 QStringLiteral("CREATE TABLE IF NOT EXISTS scan_data ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                "task_id INTEGER NOT NULL DEFAULT -1,"
-               "device_id INTEGER NOT NULL DEFAULT 0,"
-               "chip INTEGER NOT NULL DEFAULT 0,"
                "freq_hz INTEGER NOT NULL DEFAULT 0,"
                "bw INTEGER NOT NULL DEFAULT 0,"
                "sf INTEGER NOT NULL DEFAULT 0,"
@@ -348,24 +339,18 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS scan_data ("
                "crc INTEGER NOT NULL DEFAULT 0,"
                "header INTEGER NOT NULL DEFAULT 0,"
                "iq INTEGER NOT NULL DEFAULT 0,"
-               "confirmed INTEGER NOT NULL DEFAULT 0,"
                "size INTEGER NOT NULL DEFAULT 0,"
                "rssi INTEGER NOT NULL DEFAULT 0,"
                "snr INTEGER NOT NULL DEFAULT 0,"
-               "level INTEGER NOT NULL DEFAULT 0,"
                "tag INTEGER NOT NULL DEFAULT 0,"
                "frame_cnt INTEGER NOT NULL DEFAULT 0,"
                "first_capture_time INTEGER NOT NULL DEFAULT 0,"
-               "last_capture_time INTEGER NOT NULL DEFAULT 0,"
-               "hit_count INTEGER NOT NULL DEFAULT 1,"
-               "payload BLOB NOT NULL DEFAULT x'')"),
+               "last_capture_time INTEGER NOT NULL DEFAULT 0)"),
 
-// ---- primary_monitor_data：重点扫描/重点监测命中（结构与 scan_data 相同）----
+// ---- primary_monitor_data：重点扫描/重点监测主表（结构与 scan_data 相同）----
 QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_data ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
                "task_id INTEGER NOT NULL DEFAULT -1,"
-               "device_id INTEGER NOT NULL DEFAULT 0,"
-               "chip INTEGER NOT NULL DEFAULT 0,"
                "freq_hz INTEGER NOT NULL DEFAULT 0,"
                "bw INTEGER NOT NULL DEFAULT 0,"
                "sf INTEGER NOT NULL DEFAULT 0,"
@@ -374,42 +359,116 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_data ("
                "crc INTEGER NOT NULL DEFAULT 0,"
                "header INTEGER NOT NULL DEFAULT 0,"
                "iq INTEGER NOT NULL DEFAULT 0,"
-               "confirmed INTEGER NOT NULL DEFAULT 0,"
                "size INTEGER NOT NULL DEFAULT 0,"
                "rssi INTEGER NOT NULL DEFAULT 0,"
                "snr INTEGER NOT NULL DEFAULT 0,"
-               "level INTEGER NOT NULL DEFAULT 0,"
                "tag INTEGER NOT NULL DEFAULT 0,"
                "frame_cnt INTEGER NOT NULL DEFAULT 0,"
                "first_capture_time INTEGER NOT NULL DEFAULT 0,"
-               "last_capture_time INTEGER NOT NULL DEFAULT 0,"
-               "hit_count INTEGER NOT NULL DEFAULT 1,"
-               "payload BLOB NOT NULL DEFAULT x'')"),
+               "last_capture_time INTEGER NOT NULL DEFAULT 0)"),
 
-// ---- guard_data：控守捕获（结构与 scan_data 相同）----
+// ---- guard_data：控守主表（结构与 scan_data 相同）----
 QStringLiteral("CREATE TABLE IF NOT EXISTS guard_data ("
                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "task_id INTEGER NOT NULL DEFAULT -1,"
+               "freq_hz INTEGER NOT NULL DEFAULT 0,"
+               "bw INTEGER NOT NULL DEFAULT 0,"
+               "sf INTEGER NOT NULL DEFAULT 0,"
+               "cr INTEGER NOT NULL DEFAULT 0,"
+               "ldro INTEGER NOT NULL DEFAULT 0,"
+               "crc INTEGER NOT NULL DEFAULT 0,"
+               "header INTEGER NOT NULL DEFAULT 0,"
+               "iq INTEGER NOT NULL DEFAULT 0,"
+               "size INTEGER NOT NULL DEFAULT 0,"
+               "rssi INTEGER NOT NULL DEFAULT 0,"
+               "snr INTEGER NOT NULL DEFAULT 0,"
+               "tag INTEGER NOT NULL DEFAULT 0,"
+               "frame_cnt INTEGER NOT NULL DEFAULT 0,"
+               "first_capture_time INTEGER NOT NULL DEFAULT 0,"
+               "last_capture_time INTEGER NOT NULL DEFAULT 0)"),
+
+// 明细表：一行 = 一次命中上报（每次上报都 INSERT，不合并，kind=1 / kind=2 都落库）。
+//   id                 自增主键
+//   main_id            所属主表行 id（同表主键：scan_record → scan_data.id，以此类推）
+//   task_id            所属会话（与主表一致，便于按任务直接过滤/统计）
+//   device_id / chip   命中来源设备与芯片（DeviceId = MCU 真实 ID）
+//   freq_hz / bw / sf  本次命中的频点 / 带宽 / 单值 SF
+//   kind               1=RX 确认（参数实测、带有效负载）2=CAD 疑似（无帧、负载为空）
+//   cr/ldro/crc/header/iq/size/rssi/snr/tag/frame_cnt  本次命中自带的原始值
+//   payload            原始负载（命中帧 data[] 的前 data_len 字节；仅 CAD 疑似时为空）
+//   captured_at        本次捕获时间戳（ms，上位机时钟）
+//   明细列：id, main_id, task_id, device_id, chip, freq_hz, bw, sf, kind, cr, ldro, crc,
+//           header, iq, size, rssi, snr, tag, frame_cnt, payload, captured_at
+QStringLiteral("CREATE TABLE IF NOT EXISTS scan_record ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "main_id INTEGER NOT NULL DEFAULT -1,"
                "task_id INTEGER NOT NULL DEFAULT -1,"
                "device_id INTEGER NOT NULL DEFAULT 0,"
                "chip INTEGER NOT NULL DEFAULT 0,"
                "freq_hz INTEGER NOT NULL DEFAULT 0,"
                "bw INTEGER NOT NULL DEFAULT 0,"
                "sf INTEGER NOT NULL DEFAULT 0,"
+               "kind INTEGER NOT NULL DEFAULT 0,"
                "cr INTEGER NOT NULL DEFAULT 0,"
                "ldro INTEGER NOT NULL DEFAULT 0,"
                "crc INTEGER NOT NULL DEFAULT 0,"
                "header INTEGER NOT NULL DEFAULT 0,"
                "iq INTEGER NOT NULL DEFAULT 0,"
-               "confirmed INTEGER NOT NULL DEFAULT 0,"
+               "size INTEGER NOT NULL DEFAULT 0,"
                "rssi INTEGER NOT NULL DEFAULT 0,"
                "snr INTEGER NOT NULL DEFAULT 0,"
-               "level INTEGER NOT NULL DEFAULT 0,"
                "tag INTEGER NOT NULL DEFAULT 0,"
                "frame_cnt INTEGER NOT NULL DEFAULT 0,"
-               "first_capture_time INTEGER NOT NULL DEFAULT 0,"
-               "last_capture_time INTEGER NOT NULL DEFAULT 0,"
-               "hit_count INTEGER NOT NULL DEFAULT 1,"
-               "payload BLOB NOT NULL DEFAULT x'')"),
+               "payload BLOB NOT NULL DEFAULT x'',"
+               "captured_at INTEGER NOT NULL DEFAULT 0)"),
+
+// ---- primary_monitor_record：重点扫描/重点监测明细（结构与 scan_record 相同）----
+QStringLiteral("CREATE TABLE IF NOT EXISTS primary_monitor_record ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "main_id INTEGER NOT NULL DEFAULT -1,"
+               "task_id INTEGER NOT NULL DEFAULT -1,"
+               "device_id INTEGER NOT NULL DEFAULT 0,"
+               "chip INTEGER NOT NULL DEFAULT 0,"
+               "freq_hz INTEGER NOT NULL DEFAULT 0,"
+               "bw INTEGER NOT NULL DEFAULT 0,"
+               "sf INTEGER NOT NULL DEFAULT 0,"
+               "kind INTEGER NOT NULL DEFAULT 0,"
+               "cr INTEGER NOT NULL DEFAULT 0,"
+               "ldro INTEGER NOT NULL DEFAULT 0,"
+               "crc INTEGER NOT NULL DEFAULT 0,"
+               "header INTEGER NOT NULL DEFAULT 0,"
+               "iq INTEGER NOT NULL DEFAULT 0,"
+               "size INTEGER NOT NULL DEFAULT 0,"
+               "rssi INTEGER NOT NULL DEFAULT 0,"
+               "snr INTEGER NOT NULL DEFAULT 0,"
+               "tag INTEGER NOT NULL DEFAULT 0,"
+               "frame_cnt INTEGER NOT NULL DEFAULT 0,"
+               "payload BLOB NOT NULL DEFAULT x'',"
+               "captured_at INTEGER NOT NULL DEFAULT 0)"),
+
+// ---- guard_record：控守明细（结构与 scan_record 相同）----
+QStringLiteral("CREATE TABLE IF NOT EXISTS guard_record ("
+               "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               "main_id INTEGER NOT NULL DEFAULT -1,"
+               "task_id INTEGER NOT NULL DEFAULT -1,"
+               "device_id INTEGER NOT NULL DEFAULT 0,"
+               "chip INTEGER NOT NULL DEFAULT 0,"
+               "freq_hz INTEGER NOT NULL DEFAULT 0,"
+               "bw INTEGER NOT NULL DEFAULT 0,"
+               "sf INTEGER NOT NULL DEFAULT 0,"
+               "kind INTEGER NOT NULL DEFAULT 0,"
+               "cr INTEGER NOT NULL DEFAULT 0,"
+               "ldro INTEGER NOT NULL DEFAULT 0,"
+               "crc INTEGER NOT NULL DEFAULT 0,"
+               "header INTEGER NOT NULL DEFAULT 0,"
+               "iq INTEGER NOT NULL DEFAULT 0,"
+               "size INTEGER NOT NULL DEFAULT 0,"
+               "rssi INTEGER NOT NULL DEFAULT 0,"
+               "snr INTEGER NOT NULL DEFAULT 0,"
+               "tag INTEGER NOT NULL DEFAULT 0,"
+               "frame_cnt INTEGER NOT NULL DEFAULT 0,"
+               "payload BLOB NOT NULL DEFAULT x'',"
+               "captured_at INTEGER NOT NULL DEFAULT 0)"),
 
 // ---- tx_record：发射记录（TxTask 每次启动写一行）----
 //   id / task_id / template_id    自增主键 / 所属会话 / 所属模板（冗余，免跨表）
@@ -438,22 +497,6 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS tx_record ("
         if (!q.exec(sql)) {
             return false;
         }
-    }
-    // 数据域老库升级：三张命中表补 confirmed 列（真命中/仅 CAD 检出的区分依据）。
-    // 老库行没有这个信息，统一按 0（未知）处理，与"未命中"同一展示口径。
-    // scan_data 另补 size 列：扫描命中帧自带 data_len，老库缺列只能按 0（未知）展示。
-    // scan_data 再补 payload 列：扫描详情也要展示原始负载（老库无此列，统一按空 BLOB 起步）。
-    if (!ensureColumn(q, QStringLiteral("scan_data"), QStringLiteral("confirmed"),
-                      QStringLiteral("INTEGER NOT NULL DEFAULT 0"))
-        || !ensureColumn(q, QStringLiteral("scan_data"), QStringLiteral("size"),
-                         QStringLiteral("INTEGER NOT NULL DEFAULT 0"))
-        || !ensureColumn(q, QStringLiteral("scan_data"), QStringLiteral("payload"),
-                         QStringLiteral("BLOB NOT NULL DEFAULT x''"))
-        || !ensureColumn(q, QStringLiteral("primary_monitor_data"), QStringLiteral("confirmed"),
-                         QStringLiteral("INTEGER NOT NULL DEFAULT 0"))
-        || !ensureColumn(q, QStringLiteral("guard_data"), QStringLiteral("confirmed"),
-                         QStringLiteral("INTEGER NOT NULL DEFAULT 0"))) {
-        return false;
     }
     return true;
 }

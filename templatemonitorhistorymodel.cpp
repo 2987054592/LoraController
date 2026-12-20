@@ -27,19 +27,10 @@ QString bwText(quint8 bw)
     }
 }
 
-// SF 存的是位图（bit0=SF5 … bit7=SF12，与命中表写库口径一致）：逐位摊成 "6/8/10"
-QString sfText(quint16 sfBit)
+// 主表 sf 是单值：直接显示数字（0=未知留空）
+QString sfText(quint8 sf)
 {
-    if (sfBit == 0) {
-        return QString();
-    }
-    QStringList parts;
-    for (int bit = 0; bit < 8; ++bit) {
-        if (sfBit & (1u << bit)) {
-            parts << QString::number(bit + 5);      // bit0 = SF5
-        }
-    }
-    return parts.join(QLatin1Char('/'));
+    return sf == 0 ? QString() : QString::number(sf);
 }
 
 // 同步字按 16 进制显示，和模板里填 0x3444 的习惯一致
@@ -119,21 +110,17 @@ QVariant templatemonitorhistorymodel::data(const QModelIndex &index, int role) c
     const monitorHistoryRow &row = m_rows.at(index.row());
 
     if (role == Qt::DisplayRole) {
-        // 扫描分两种：真命中（confirmed，参数实测，有啥显示啥）与仅 CAD 检出（无帧，
+        // 扫描分两种：见过 RX 确认（参数实测，有啥显示啥）与仅 CAD 疑似（无帧，
         // 参数未知）。只有后者才按"未知"处理——同步头/网络/可选头/检测次数均无实测值 → "-"
-        //（对齐 New signal_model 的展示规则：数据层带全套，界面按来源选择性显示）
-        const bool unknown = (row.dataType == 0 && !row.confirmed);
+        const bool unknown = (row.dataType == 0 && !row.rx_confirmed);
         switch (index.column()) {
         case DataTypeColumn:      return typeText(row.dataType);
         case FreqColumn:          return QString::number(row.freq_hz / 1000000.0, 'f', 3) + " MHz";
         case BwColumn:            return bwText(row.bw);
-        case SfColumn:            return sfText(row.sf_bit);
-        case LevelColumn:         return row.level;
+        case SfColumn:            return sfText(row.sf);
+        case LevelColumn:         return row.rssi;
         case FirstCaptureColumn:  return formatCaptureTime(row.first_capture_time);
         case LastCaptureColumn:   return formatCaptureTime(row.last_capture_time);
-        case CaptureCountColumn:  return row.hit_count;
-        case DetectCountColumn:   return unknown ? QVariant(QStringLiteral("-"))
-                                                 : QVariant(row.detect_count);
         case SyncWordColumn:      return unknown ? QVariant(QStringLiteral("-"))
                                                  : QVariant(syncText(row.sync_word));
         case NetworkColumn:       return unknown ? QVariant(QStringLiteral("-"))
@@ -172,8 +159,6 @@ QVariant templatemonitorhistorymodel::headerData(int section, Qt::Orientation or
     case LevelColumn:        return "电平";
     case FirstCaptureColumn: return "首次捕获";
     case LastCaptureColumn:  return "最后捕获";
-    case CaptureCountColumn: return "捕获次数";
-    case DetectCountColumn:  return "检测次数";
     case SyncWordColumn:     return "同步头";
     case NetworkColumn:      return "网络";
     case HeaderColumn:       return "可选头";
@@ -244,12 +229,10 @@ void templatemonitorhistorymodel::sort(int column, Qt::SortOrder order)
             switch (column) {
             case FreqColumn:         return a.freq_hz < b.freq_hz;
             case BwColumn:           return a.bw < b.bw;
-            case SfColumn:           return a.sf_bit < b.sf_bit;
-            case LevelColumn:        return a.level < b.level;
+            case SfColumn:           return a.sf < b.sf;
+            case LevelColumn:        return a.rssi < b.rssi;
             case FirstCaptureColumn: return a.first_capture_time < b.first_capture_time;
             case LastCaptureColumn:  return a.last_capture_time < b.last_capture_time;
-            case CaptureCountColumn: return a.hit_count < b.hit_count;
-            case DetectCountColumn:  return a.detect_count < b.detect_count;
             case SyncWordColumn:     return a.sync_word < b.sync_word;
             case NetworkColumn:      return networkText(a) < networkText(b);
             case HeaderColumn:       return a.header < b.header;

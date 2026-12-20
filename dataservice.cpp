@@ -225,40 +225,37 @@ QList<TaskRecordInfo> DataService::taskRecords(qint64 fromMs, qint64 toMs, qint6
     return m_taskRecordService->list(fromMs, toMs, templateId);
 }
 
-// ---- 命中历史查询（三表统一视图；归属：模板/时间 → task_record → taskIds）----
+// ---- 命中历史查询（三张主表 UNION ALL；按选中的任务 id 集合查询）----
 
-// 归属解析：调用方勾选了会话就用勾选集合，否则按模板取全部会话（含进行中）
-static QList<qint64> resolveTaskIds(TaskRecordService *records,
-                                    qint64 templateId, const QList<qint64> &taskIds)
+int DataService::monitorHistoryCount(const QList<qint64> &taskIds) const
 {
-    if (!taskIds.isEmpty()) {
-        return taskIds;
-    }
-    return (templateId > 0 && records) ? records->taskIdsForTemplate(templateId)
-                                       : QList<qint64>();
-}
-
-int DataService::monitorHistoryCount(qint64 templateId, const QList<qint64> &taskIds) const
-{
-    const QList<qint64> ids = resolveTaskIds(m_taskRecordService, templateId, taskIds);
-    if (ids.isEmpty()) {
+    if (taskIds.isEmpty()) {
         return 0;
     }
-    return m_monitorDataService->historyCount(ids);
+    return m_monitorDataService->historyCount(taskIds);
 }
 
-QList<MonitorHistoryRow> DataService::monitorHistoryPage(qint64 templateId, int offset, int limit,
-                                                         const QList<qint64> &taskIds) const
+QList<MonitorHistoryRow> DataService::monitorHistoryPage(const QList<qint64> &taskIds,
+                                                          int offset, int limit) const
 {
-    const QList<qint64> ids = resolveTaskIds(m_taskRecordService, templateId, taskIds);
-    if (ids.isEmpty()) {
+    if (taskIds.isEmpty()) {
         return {};
     }
-    return m_monitorDataService->historyPage(offset, limit, ids);
+    return m_monitorDataService->historyPage(taskIds, offset, limit);
 }
 
-bool DataService::removeMonitorHistoryGroup(quint32 freqHz, quint8 bw, quint16 sfBit,
-                                            const QList<qint64> &taskIds, int dataType)
+QList<HitDetailRow> DataService::monitorHistoryDetails(qint64 mainId, int dataType) const
 {
-    return m_monitorDataService->removeHistoryGroup(freqHz, bw, sfBit, taskIds, dataType);
+    if (mainId <= 0) {
+        return {};
+    }
+    return m_monitorDataService->historyDetails(mainId, dataType);
+}
+
+bool DataService::removeMonitorHistoryGroup(qint64 mainId, int dataType)
+{
+    if (mainId <= 0) {
+        return false;
+    }
+    return m_monitorDataService->removeHistoryGroup(mainId, dataType);
 }
