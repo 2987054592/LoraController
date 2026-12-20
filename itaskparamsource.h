@@ -65,6 +65,9 @@ public:
 
     // ---- 升级：基底查询（只依赖模板级参数，与命中无关；命中覆盖由调用方 applyHit 统一做）----
     virtual RxTaskRequest monitorScanBase(qint64 templateId) = 0;
+    // 升级组合表：读 pollParam 按 hit 收缩展开（含 syncWord/header/execTimes）。
+    // 显式头→pktLen=255 单值；隐式头且长度已知→锁 dataLen；隐式头未知→区间全遍历。
+    virtual MonitorScanPlan monitorScanPlan(qint64 templateId, const HitSummary &hit) = 0;
     virtual RxTaskRequest guardBase(qint64 templateId) = 0;
 };
 

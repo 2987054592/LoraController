@@ -69,7 +69,7 @@ public:
     qint64 submitScan(const ScanLaunch &launch);
     qint64 submitMonitor(const RxLaunch &launch);
     // 运行时升级：扫描命中 → 重点扫描（MonitorScanTask）；候选集由调用方继承原任务。
-    qint64 submitMonitorScan(const RxLaunch &launch);
+    qint64 submitMonitorScan(const RxLaunch &launch, const MonitorScanPlan &plan);
     qint64 submitGuard(const RxLaunch &launch);
     qint64 submitTx(const TxLaunch &launch);
     // 直连发射：不建任务、不排队、不占会话，直接把 TX_REQ 发到指定设备/芯片。

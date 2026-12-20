@@ -157,6 +157,48 @@ public:
         return req;
     }
 
+    // 场景 4'：pollParam 按 hit 收缩 → 组合表（MonitorScanTask 用它逐组合下发）。
+    // size 策略：显式头（命中确认 header=0）→ pktLen=255 单值；隐式头但 dataLen>0 →
+    // 锁 dataLen；隐式头且长度未知 → startSize..stopSize 全区间遍历（不收敛）。
+    MonitorScanPlan monitorScanPlan(qint64 templateId, const HitSummary &hit) override
+    {
+        MonitorScanPlan plan;
+        const TemplateMonitorScanParam p =
+            m_ts ? m_ts->loadMonitorScanParam(templateId) : TemplateMonitorScanParam{};
+
+        plan.syncWord  = syncWordFromHeads(p.syncHeads, templateSyncWord(templateId));
+        plan.execTimes = 5;                                // exec_cnt_max
+        plan.header    = hit.kind == 1 ? hit.header : 1;   // 默认隐式头（optionalHead=true）
+
+        const bool explicitHead = (hit.kind == 1 && hit.header == 0);
+        const QList<quint8> sizeList = explicitHead
+            ? QList<quint8>{ 255 }                                    // 显式头：只当上限
+            : (hit.dataLen > 0
+                ? QList<quint8>{ hit.dataLen }                        // 长度已知：锁单值
+                : sizeRangeToList(p.startSize, p.stopSize));          // 隐头未知：全遍历
+
+        const QList<quint8> crList = (hit.kind == 1 && hit.cr != 0)
+            ? QList<quint8>{ hit.cr }
+            : maskToValues(p.crMask, QList<quint8>{1, 2, 3, 4});
+        const QList<quint8> iqList = (hit.kind == 1)
+            ? QList<quint8>{ hit.iq }
+            : maskToValues(p.iqReverseMask, QList<quint8>{0, 1});
+        const QList<quint8> crcList = (hit.kind == 1)
+            ? QList<quint8>{ hit.crc }
+            : maskToValues(p.crcEnableMask, QList<quint8>{0, 1});
+
+        for (quint8 crc : crcList)
+            for (quint8 iq : iqList)
+                for (quint8 cr : crList)
+                    for (quint8 size : sizeList)
+                        plan.steps.append(MonitorScanStep{cr, iq, crc, size});
+
+        if (plan.steps.isEmpty()) {
+            plan.steps.append(MonitorScanStep{1, 0, 0, 255});         // 防脏数据兜底
+        }
+        return plan;
+    }
+
     // 场景 5：命中确认 → 控守（固定参数，默认无限轮次）
     RxTaskRequest guardBase(qint64 templateId) override
     {
@@ -182,6 +224,37 @@ public:
     }
 
 private:
+    // 位图 → 值列表（位 i 置位 → values[i]）
+    static QList<quint8> maskToValues(quint8 mask, const QList<quint8> &values)
+    {
+        QList<quint8> out;
+        for (int i = 0; i < values.size(); ++i) {
+            if (mask & (1u << i)) {
+                out.append(values.at(i));
+            }
+        }
+        return out;
+    }
+    // size 区间 → 列表（stop <= start 视为单值）；quint16 截断到 quint8 上限
+    static QList<quint8> sizeRangeToList(quint16 start, quint16 stop)
+    {
+        QList<quint8> out;
+        const int s = qMin<int>(start, 255);
+        const int e = qMin<int>(stop > start ? stop : start, 255);
+        for (int v = s; v <= e; ++v) {
+            out.append(static_cast<quint8>(v));
+        }
+        return out;
+    }
+    // syncHeads "0x34"/"0x3444"/"3444" → 16 位；解析失败回退模板同步字
+    static quint16 syncWordFromHeads(const QString &heads, quint16 fallback)
+    {
+        QString s = heads.trimmed();
+        bool ok = false;
+        const quint16 v = static_cast<quint16>(s.toUInt(&ok, 16));
+        return (ok && v != 0) ? v : fallback;
+    }
+
     // 步进为 0 时兜底，避免固件按 0 步进死循环
     static quint32 stepOrDefault(quint32 step) { return step == 0 ? 100000u : step; }
 

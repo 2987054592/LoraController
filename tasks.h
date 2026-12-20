@@ -40,23 +40,33 @@ private:
 };
 
 // 重点扫描任务：已知频点/SF/BW（扫描命中已确认），多步遍历确认缺失的 RX 参数。
-// 对齐 New（APQLoraTask.h:261-264"通过扫描来获取除了带宽，频点，sf，以外的其它参数"）：
-//   发 MONITOR_REQ（单点固定 freq/sf/bw），逐组合试收——收到的组合即为实际 CR 等参数。
-// 遍历范围由参数源给出的 crMask 决定（bit0=CR1 … bit3=CR4，模板表 cr 列）；
-// 其余参数（crc/pktLen/syncWord/iq/header）一律用任务请求里的值（由模板/升级组装），不再硬编码。
-// 每组合一次 send → 等 chipTaskFinished / 单步超时 → finishTask 里 advance 续跑下一组合；
-// 全部组合试完 advance 返回 false，任务正常收尾（确认结果由升级链 SignalTaskTracker 使用）。
+// 遍历范围由 MonitorScanPlan 组合表给出（size×CR×IQ×CRC 笛卡尔积，syncHeads 唯一不变）。
+// 每组合一次 MONITOR_REQ → 等下位机 lora_ap_stat_t 回报 → finishTask 里 advance 续跑下一组合；
+// kStepTimeoutMs 仅为异常兜底（下位机该回报而未回报时防死等），正常推进由回报驱动。
 class MonitorScanTask : public AbstractTask
 {
 public:
-    static constexpr int kStepTimeoutMs = 10000;   // 单组合等待窗口
+    static constexpr int kStepTimeoutMs = 10000;   // 异常兜底窗口，不计正常组合耗时
 
+    // 开局路径：条目表即参数（crMask 多位 → CR 遍历；iq/crc/pktLen/header 取条目值）。
+    // 与升级路径（pollParam 组合表）区分——开局不查 pollParam，保持现有行为。
     explicit MonitorScanTask(const RxLaunch &launch)
-        : AbstractTask(TaskType::MonitorScan, launch.candidates), m_req(launch.req)
+        : MonitorScanTask(launch, buildLaunchPlan(launch)) {}
+
+    // 升级路径：组合表由参数源 monitorScanPlan 按 hit 收缩展开后注入。
+    explicit MonitorScanTask(const RxLaunch &launch, const MonitorScanPlan &plan)
+        : AbstractTask(TaskType::MonitorScan, launch.candidates)
+        , m_req(launch.req)
+        , m_plan(plan)
     {
-        m_crList = buildCrList(m_req.crMask);   // 位图 → 待试 CR 序列
-        m_req.cr = m_crList.first();
-        setTimeoutMs(kStepTimeoutMs);           // 超时视为该 CR 无果，跳下一组合
+        if (m_plan.steps.isEmpty()) {
+            m_plan.steps.append(MonitorScanStep{1, 0, 0, 255});  // 防脏数据兜底
+        }
+        m_req.cr     = m_plan.steps.first().cr;
+        m_req.iq     = m_plan.steps.first().iq;
+        m_req.crc    = m_plan.steps.first().crc;
+        m_req.pktLen = m_plan.steps.first().pktLen;
+        setTimeoutMs(kStepTimeoutMs);
     }
 
     QString name() const override { return taskTypeName(TaskType::MonitorScan); }
@@ -64,9 +74,15 @@ public:
     bool send(ITaskCommandPort *port,
               std::function<void(bool, int)> cb) override
     {
-        m_req.chip = m_target.chip;             // 下发通道与调度目标保持一致
-        m_req.cr = m_crList.at(m_cursor);       // 当前步只试这一 CR
-        m_req.execTimes = m_req.execTimes ? m_req.execTimes : 1;  // 每组合收 1 包即可判型
+        m_req.chip = m_target.chip;
+        const MonitorScanStep &st = m_plan.steps.at(m_cursor);
+        m_req.cr       = st.cr;
+        m_req.iq       = st.iq;
+        m_req.crc      = st.crc;
+        m_req.pktLen   = st.pktLen;
+        m_req.syncWord = m_plan.syncWord;
+        m_req.header   = m_plan.header;
+        m_req.execTimes = m_plan.execTimes;
         return port && port->sendMonitor(m_target.deviceId, m_req, std::move(cb));
     }
 
@@ -75,41 +91,51 @@ public:
         return port && port->stop(m_target.deviceId, m_target.chip);
     }
 
-    // 多步推进：游标 +1；crMask 里的组合全试完返回 false → 任务收尾。
+    // 多步推进：游标 +1；组合表试完返回 false → 任务收尾。
     // 由 TaskManager 经 dynamic_cast<MonitorScanTask*> 能力查询调用（非基类虚方法）。
     bool advance()
     {
-        if (m_cursor + 1 >= m_crList.size()) {
+        if (m_cursor + 1 >= m_plan.steps.size()) {
             return false;
         }
         ++m_cursor;
         return true;
     }
 
-    int stepCount() const { return m_crList.size(); }
+    int stepCount() const { return m_plan.steps.size(); }
     int stepIndex() const { return m_cursor; }
 
     const RxTaskRequest &request() const { return m_req; }
 
 private:
-    // CR 位图 → 待试 CR 列表；位图为空时兜底试 4 个（防脏数据）
-    static QList<quint8> buildCrList(quint8 mask)
+    // 开局路径组合表：crMask → 待试 CR 序列（空时兜底 4 个防脏数据）；
+    // iq/crc/pktLen/header/syncWord/execTimes 均为条目单值，不遍历。
+    static MonitorScanPlan buildLaunchPlan(const RxLaunch &launch)
     {
-        QList<quint8> list;
+        MonitorScanPlan plan;
+        const RxTaskRequest &r = launch.req;
+        plan.syncWord  = r.syncWord;
+        plan.header    = r.header;
+        plan.execTimes = r.execTimes ? r.execTimes : 1;
+
+        QList<quint8> crList;
         for (int i = 0; i < 4; ++i) {
-            if (mask & (1u << i)) {
-                list.append(static_cast<quint8>(i + 1));
+            if (r.crMask & (1u << i)) {
+                crList.append(static_cast<quint8>(i + 1));
             }
         }
-        if (list.isEmpty()) {
-            list = QList<quint8>{1, 2, 3, 4};
+        if (crList.isEmpty()) {
+            crList = QList<quint8>{1, 2, 3, 4};
         }
-        return list;
+        for (quint8 cr : crList) {
+            plan.steps.append(MonitorScanStep{cr, r.iq, r.crc, r.pktLen});
+        }
+        return plan;
     }
 
-    RxTaskRequest m_req;        // freq/sf/bw/crc/pktLen/syncWord 固定取条目值
-    QList<quint8> m_crList;     // 待试 CR 序列（由 crMask 展开）
-    int m_cursor = 0;           // 当前步索引（0..m_crList.size()-1）
+    RxTaskRequest m_req;        // freq/sf/bw/ldro/syncWord 固定取 base+applyHit；组合字段每步覆盖
+    MonitorScanPlan m_plan;     // 组合表（构造时注入）
+    int m_cursor = 0;           // 当前步索引（0..m_plan.steps.size()-1）
 };
 
 // 重点监测任务：参数是单点 RX 配置。

@@ -292,6 +292,22 @@ struct RxLaunch {            // 重点监测/控守共用；具体类型由模�
     RxTaskRequest req;
     QList<ChipRef> candidates;
 };
+// 重点扫描遍历计划：由 pollParam（template_monitor_scan_param）按 hit 收缩后
+// 展开成组合列表；每组合一次 MONITOR_REQ。syncHeads 唯一值不参与遍历。
+// 组合 = {cr, iq, crc, pktLen}；freq/sf/bw/ldro 不在此（取 base+applyHit）。
+struct MonitorScanStep {
+    quint8 cr = 1;        // 单值 CR（1..4）
+    quint8 iq = 0;        // 0=不翻转 1=翻转
+    quint8 crc = 0;       // 0=关闭 1=开启
+    quint8 pktLen = 255;  // 数据长度（qMin 已防止超出 255）
+};
+struct MonitorScanPlan {
+    QList<MonitorScanStep> steps;   // 笛卡尔积展开（CRC 最外 → IQ → CR → size 最内）
+    quint16 syncWord = 0x3444;      // 同步字（不遍历；解析失败回退模板身份表）
+    quint8  header = 1;             // 隐式头 optionalHead=true（kind=1 时取命中值）
+    quint16 execTimes = 5;          // 每组合收包数（文档 exec_cnt_max）
+    bool isEmpty() const { return steps.isEmpty(); }
+};
 struct TxLaunch {
     TxRequest req;
     QList<ChipRef> candidates;
