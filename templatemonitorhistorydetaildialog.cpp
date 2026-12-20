@@ -50,6 +50,30 @@ TemplateMonitorHistoryDetailDialog::~TemplateMonitorHistoryDetailDialog()
     delete ui;
 }
 
+bool TemplateMonitorHistoryDetailDialog::matchesKey(quint32 freqHz, quint8 bw, quint8 sf) const
+{
+    return m_row.freq_hz == freqHz && m_row.bw == bw && m_row.sf == sf;
+}
+
+void TemplateMonitorHistoryDetailDialog::appendDetail(const HitDetailRow &detail)
+{
+    int keepRow = -1;
+    if (ui->tableView->selectionModel()) {
+        keepRow = ui->tableView->selectionModel()->currentIndex().row();
+    }
+    m_details.append(detail);
+    if (detail.kind == 2) {
+        ++m_row.capture_count;
+    }
+    m_model->setRows(m_details);
+    initSummary();
+    if (!m_details.isEmpty()) {
+        const int row = (keepRow >= 0 && keepRow < m_details.size()) ? keepRow : 0;
+        ui->tableView->selectRow(row);
+        showPayload(row);
+    }
+}
+
 void TemplateMonitorHistoryDetailDialog::initTable()
 {
     m_model->setRows(m_details);

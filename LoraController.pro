@@ -44,6 +44,9 @@ SOURCES += \
     templatechannelmodel.cpp \
     templatecreatedialog.cpp \
     templateeditdialog.cpp \
+    templateguardadddialog.cpp \
+    templateguardaddedmodel.cpp \
+    templateguardaddedwidget.cpp \
     templateguardwidget.cpp \
     templatemanagedialog.cpp \
     templatemonitoradddialog.cpp \
@@ -109,6 +112,9 @@ HEADERS += \
     templatechannelmodel.h \
     templatecreatedialog.h \
     templateeditdialog.h \
+    templateguardadddialog.h \
+    templateguardaddedmodel.h \
+    templateguardaddedwidget.h \
     templateguardwidget.h \
     templatemanagedialog.h \
     templatemonitoradddialog.h \
@@ -143,6 +149,8 @@ FORMS += \
     templatechanneleditdialog.ui \
     templatecreatedialog.ui \
     templateeditdialog.ui \
+    templateguardadddialog.ui \
+    templateguardaddedwidget.ui \
     templateguardwidget.ui \
     templatemanagedialog.ui \
     templatemonitoradddialog.ui \

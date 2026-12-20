@@ -4,6 +4,8 @@
 #include <QList>
 #include <QWidget>
 
+#include "tasktemplate.h"
+
 class DataService;
 
 QT_BEGIN_NAMESPACE
@@ -32,6 +34,8 @@ public:
     void setService(DataService *service);
     // 限定只查某个模板的任务（<=0 = 不限模板）；值变化时重查
     void setTemplateId(qint64 templateId);
+    // 限定任务来源模板类型（空 = 不限）；历史页只保留重点监测与控守会话
+    void setAllowedTypes(const QList<TemplateType> &types);
 
     // 按当前条件（日期区间 + 模板）重查任务列表；仍在新结果里的任务保持勾选
     void reload();
@@ -52,6 +56,7 @@ private:
     Ui::TaskSearchPage *ui;
     DataService *m_service = nullptr;
     qint64 m_templateId = -1;
+    QList<TemplateType> m_allowedTypes; // 允许的任务类型（空 = 不限）
     QList<qint64> m_lastEmitted;        // 上次发出的勾选集（去重用）
 };
 

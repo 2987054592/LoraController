@@ -3,6 +3,7 @@
 
 #include "ctable.h"
 #include "lorascanmodel.h"
+#include "pagehelper.h"
 #include "appservice.h"
 #include "templatemonitorhistorydetaildialog.h"
 
@@ -39,8 +40,8 @@ ScanDetectPage::~ScanDetectPage()
     delete ui;
 }
 
-void ScanDetectPage::addScan(const scanStruct &info) { m_scanModel->addScan(info); }
-void ScanDetectPage::removeScanAt(int row)          { m_scanModel->removeScanAt(row); }
+void ScanDetectPage::addScan(const scanStruct &info) { m_scanModel->addScan(info); updatePager(); }
+void ScanDetectPage::removeScanAt(int row)          { m_scanModel->removeScanAt(row); updatePager(); }
 int ScanDetectPage::scanCount() const               { return m_scanModel->scanCount(); }
 std::optional<scanStruct> ScanDetectPage::scanAt(int row) const {
     return m_scanModel->scanAt(row);
@@ -71,6 +72,7 @@ void ScanDetectPage::setAppService(AppService *service)
             [this](qint64, bool active) {
                 if (active) {
                     m_scanModel->clearScans();
+                    updatePager();
                 }
             });
 }
@@ -79,6 +81,12 @@ void ScanDetectPage::setAppService(AppService *service)
  * 快照字段只在 kind=1（RX 确认）时由模型刷新，kind=2 只刷新最后捕获并追加明细。 */
 void ScanDetectPage::onHitReceived(const HitSummary &hit)
 {
+    // 按命中帧来源阶段分流（与落库路由一致）：本页只收 SCAN（phase=1）的命中，
+    // 重点监测/控守阶段的命中归各自页签，避免控守会话的数据串到扫描页
+    if (hit.phase != 1) {
+        return;
+    }
+
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     const quint64 now = quint64(nowMs);
 
@@ -121,6 +129,10 @@ void ScanDetectPage::onHitReceived(const HitSummary &hit)
 
     const int before = m_scanModel->scanCount();
     m_scanModel->applyScan(info, detail);
+    updatePager();
+    if (m_detailDialog && m_detailDialog->matchesKey(info.freq_hz, info.bw, info.sf)) {
+        m_detailDialog->appendDetail(detail);
+    }
 
     // 只有真的新增了行才滚到底：合并老行时不该打断用户当前浏览位置
     if (m_scanModel->scanCount() != before) {
@@ -145,8 +157,11 @@ void ScanDetectPage::showDetail(int row)
             ++main.capture_count;
         }
     }
-    TemplateMonitorHistoryDetailDialog dialog(main, record->details, this);
-    dialog.exec();
+    auto *dialog = new TemplateMonitorHistoryDetailDialog(main, record->details, this);
+    m_detailDialog = dialog;
+    dialog->exec();
+    m_detailDialog = nullptr;
+    delete dialog;
 }
 
 void ScanDetectPage::InitPagehelper() {
@@ -154,6 +169,28 @@ void ScanDetectPage::InitPagehelper() {
     ui->widget->setComboxItem("20/页", 20);
     ui->widget->setComboxItem("50/页", 50);
     ui->widget->setComboxItem("100/页", 100);
+    ui->widget->setPageRange(1, 1);
+
+    connect(ui->widget, &pagehelper::pageSizeChanged, this, [this](int size) {
+        m_scanModel->setPageSize(size);
+        updatePager();
+    });
+    connect(ui->widget, &pagehelper::preVPageRequested, this, [this]() {
+        m_scanModel->setPage(m_scanModel->page() - 1);
+        updatePager();
+    });
+    connect(ui->widget, &pagehelper::nextPageRequested, this, [this]() {
+        m_scanModel->setPage(m_scanModel->page() + 1);
+        updatePager();
+    });
+    connect(ui->widget, &pagehelper::pageJumpRequested, this, [this](int page) {
+        m_scanModel->setPage(page);
+        updatePager();
+    });
+}
+
+void ScanDetectPage::updatePager() {
+    ui->widget->setPageRange(m_scanModel->page(), m_scanModel->pageCount());
 }
 void ScanDetectPage::InitUi() {
     // 垂直 splitter：扫描表格填满剩余空间，分页条按内容高度固定、不参与拉伸

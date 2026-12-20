@@ -23,6 +23,10 @@ public:
                                        QWidget *parent = nullptr);
     ~TemplateMonitorHistoryDetailDialog() override;
 
+    // 实时页弹窗打开期间继续收到该信号的命中时，追加一行并刷新摘要
+    bool matchesKey(quint32 freqHz, quint8 bw, quint8 sf) const;
+    void appendDetail(const HitDetailRow &detail);
+
 private:
     void initTable();
     void initSummary();

@@ -15,20 +15,27 @@
 #include <optional>
 
 TemplateMonitorHistoryWidget::TemplateMonitorHistoryWidget(DataService *service, qint64 templateId,
-                                                           QWidget *parent)
+                                                           QWidget *parent, HistoryTarget target)
     : QWidget(parent)
     , ui(new Ui::TemplateMonitorHistoryWidget)
     , m_service(service)
     , m_templateId(templateId)
+    , m_target(target)
 {
     ui->setupUi(this);
     initTable();
+    initFilter();
     initPageHelper();
-    // 左侧任务搜索页：不限模板（-1）——统一历史视图要能勾选扫描/重点监测/控守会话，
-    // 按模板过滤会让这些会话根本进不了列表（2026-12-18 用户反馈修正）。
+    // 左侧任务搜索页：重点监测模板历史可纳入扫描会话，控守模板只从"重点监测 + 控守"里找；
     // 勾选任务后拿到 id 集合，右侧 tableview 展示这些任务的主表命中行
-    // （一行 = 同频同带宽同 SF 的信号）
     ui->taskSearchPage->setTemplateId(-1);
+    if (m_target == HistoryTarget::Monitor) {
+        ui->taskSearchPage->setAllowedTypes({ TemplateType::Scan,
+                                              TemplateType::Primary,
+                                              TemplateType::DMRx });
+    } else {
+        ui->taskSearchPage->setAllowedTypes({ TemplateType::Primary, TemplateType::DMRx });
+    }
     ui->taskSearchPage->setService(m_service);
     connect(ui->taskSearchPage, &TaskSearchPage::tasksChecked,
             this, [this](const QList<qint64> &taskIds) {
@@ -74,6 +81,61 @@ void TemplateMonitorHistoryWidget::initTable()
 
     connect(ui->tableView, &CTable::operationClicked,
             this, &TemplateMonitorHistoryWidget::onOperationClicked);
+}
+
+/* 顶部筛选条：数据类型对应模板类型（重点监测模板含扫描，控守模板只有重点监测与控守），
+ * 频率只有 433/868 两个频段，带宽与 SF 与模板录入编码保持一致；
+ * 每项第一个"全部"表示不限。 */
+void TemplateMonitorHistoryWidget::initFilter()
+{
+    m_filter.includeScan = (m_target == HistoryTarget::Monitor);
+
+    ui->comboBox->addItem(QStringLiteral("全部"), -1);
+    if (m_filter.includeScan) {
+        ui->comboBox->addItem(QStringLiteral("扫描"), 0);
+    }
+    ui->comboBox->addItem(QStringLiteral("重点监测"), 1);
+    ui->comboBox->addItem(QStringLiteral("控守"), 2);
+
+    ui->comboBox_2->addItem(QStringLiteral("全部"), 0);
+    ui->comboBox_2->addItem(QStringLiteral("433MHz"), 1);
+    ui->comboBox_2->addItem(QStringLiteral("868MHz"), 2);
+
+    ui->comboBox_3->addItem(QStringLiteral("全部"), 0);
+    ui->comboBox_3->addItem(QStringLiteral("125K"), 4);
+    ui->comboBox_3->addItem(QStringLiteral("250K"), 5);
+    ui->comboBox_3->addItem(QStringLiteral("500K"), 6);
+
+    ui->comboBox_4->addItem(QStringLiteral("全部"), 0);
+    for (int sf = 6; sf <= 12; ++sf) {
+        ui->comboBox_4->addItem(QString::number(sf), sf);
+    }
+
+    connect(ui->pushButton, &QPushButton::clicked, this, &TemplateMonitorHistoryWidget::applyFilter);
+    connect(ui->pushButton_2, &QPushButton::clicked, this, &TemplateMonitorHistoryWidget::resetFilter);
+}
+
+void TemplateMonitorHistoryWidget::applyFilter()
+{
+    m_filter.dataType = ui->comboBox->currentData().toInt();
+    m_filter.freqBand = ui->comboBox_2->currentData().toInt();
+    m_filter.bw       = ui->comboBox_3->currentData().toInt();
+    m_filter.sf       = ui->comboBox_4->currentData().toInt();
+    m_page = 1;                         // 筛选条件变了，回到第一页
+    loadPage();
+}
+
+void TemplateMonitorHistoryWidget::resetFilter()
+{
+    ui->comboBox->setCurrentIndex(0);
+    ui->comboBox_2->setCurrentIndex(0);
+    ui->comboBox_3->setCurrentIndex(0);
+    ui->comboBox_4->setCurrentIndex(0);
+    const bool includeScan = m_filter.includeScan;
+    m_filter = MonitorHistoryFilter();
+    m_filter.includeScan = includeScan;
+    m_page = 1;
+    loadPage();
 }
 
 /* 分页条：每页条数 / 上一页 / 下一页 / 跳页。翻页一律重查库（LIMIT/OFFSET），
@@ -213,40 +275,63 @@ void TemplateMonitorHistoryWidget::addToTemplate(int row)
         return;
     }
 
+    // 只有 RX 确认过（kind=1，参数实测齐全）的行才能添加；仅 CAD 检出（kind=2）
+    // 的参数未知，不允许写进"已添加"
+    if (!record->rx_confirmed) {
+        QMessageBox::warning(this, QStringLiteral("无法添加"),
+                             QStringLiteral("该记录只有 CAD 检出，解调参数未确认，不能添加到已添加。"));
+        return;
+    }
+    if (record->cr < 1 || record->cr > 4) {
+        QMessageBox::warning(this, QStringLiteral("无法添加"),
+                             QStringLiteral("该记录的 CR 参数不完整，不能添加到已添加。"));
+        return;
+    }
+
+    if (m_target == HistoryTarget::Guard) {
+        // 控守条目：参数唯一且固定（单 CR / 单长度），不能写范围
+        TemplateGuardItem item;
+        item.templateId = m_templateId;
+        item.isEnable = true;
+        item.freqHz = record->freq_hz;
+        item.bw = record->bw;
+        item.sf = record->sf;
+        item.cr = record->cr;
+        item.size = record->size;
+        item.ldro = record->ldro;
+        item.crcEnable = record->crc != 0;
+        item.iqReverse = record->iq != 0;
+        item.header = record->header != 0;
+        item.historyType = (record->dataType == 2) ? 2 : 1;
+        item.historyId = record->id;
+
+        QList<TemplateGuardItem> items = m_service->loadGuardItems(m_templateId, true);
+        items.append(item);
+        if (!m_service->saveGuardItems(m_templateId, items)) {
+            QMessageBox::warning(this, QStringLiteral("添加失败"),
+                                 QStringLiteral("条目写入失败，请检查数据库连接。"));
+            return;
+        }
+        emit itemAdded();
+        return;
+    }
+
+    // 重点监测条目：参数已确认（命中帧实测）→ 固定监测，只试命中的那一个 CR
     TemplateMonitorItem item;
     item.templateId = m_templateId;
     item.isEnable = true;
     item.freqHz = record->freq_hz;
     item.bw = record->bw;
     item.sf = record->sf;
-
-    if (record->dataType == 0) {
-        if (record->rx_confirmed) {
-            // 扫描真命中（RX 解出帧、参数实测）：按确认值落固定监测条目，只试命中的那一个 CR
-            item.historyType = 3;           // 3=扫描命中导入（参数已确认）
-            item.crMask = (record->cr >= 1 && record->cr <= 4)
-                    ? quint8(1u << (record->cr - 1))
-                    : quint8(0x0F);
-            item.size = record->size;       // 命中帧带 data_len → 长度实测值
-            item.sizeMax = record->size;
-        } else {
-            // 仅 CAD 检出（无帧，参数未知）→ 待遍历条目
-            //（模板启动时该条目建 MonitorScanTask，任务内逐 CR 试收确认）
-            item.historyType = 0;
-            item.crMask = 0x0F;             // 4 个 CR 全试
-            item.size = 0;                  // 没解出帧：长度未知，展示为 "-"
-            item.sizeMax = 0;
-        }
-    } else {
-        // 重点监测/控守行导入：参数已确认（命中帧实测）→ 固定监测，只试命中的那一个 CR
-        item.historyType = 1;
-        item.crMask = (record->cr >= 1 && record->cr <= 4)
-                ? quint8(1u << (record->cr - 1))
-                : quint8(0x0F);
-        // 命中帧没带长度时同样按未知落 0/0（不要拿 255 当哨兵，否则与真实 255 分不开）
-        item.size = record->size;
-        item.sizeMax = record->size;
-    }
+    // 历史来源：0=扫描导入 1=重点导入 2=控守导入 3=扫描命中导入
+    item.historyType = (record->dataType == 0) ? 3
+                     : (record->dataType == 2 ? 2 : 1);
+    item.historyId = record->id;
+    item.crMask = quint8(1u << (record->cr - 1));
+    // 命中帧没带长度时同样按未知落 0/0（不要拿 255 当哨兵，否则与真实 255 分不开）
+    item.size = record->size;
+    item.sizeMax = record->size;
+    item.ldro = record->ldro;
     item.crcEnable = record->crc != 0;
     item.iqReverse = record->iq != 0;
     item.header = record->header != 0;
@@ -310,13 +395,13 @@ void TemplateMonitorHistoryWidget::loadPage()
     m_items = m_service->loadMonitorItems(m_templateId, true);
 
     // 按选中的任务集合查主表（三张主表 UNION ALL，一行 = 同频同带宽同 SF 的信号）
-    m_totalCount = m_service->monitorHistoryCount(m_taskIds);
+    m_totalCount = m_service->monitorHistoryCount(m_taskIds, m_filter);
     m_page = qBound(1, m_page, pageCount());
 
     QList<monitorHistoryRow> rows;
     if (m_totalCount > 0) {
         const QList<MonitorHistoryRow> dbRows =
-                m_service->monitorHistoryPage(m_taskIds,
+                m_service->monitorHistoryPage(m_taskIds, m_filter,
                                               (m_page - 1) * m_pageSize, m_pageSize);
         rows.reserve(dbRows.size());
         for (const MonitorHistoryRow &row : dbRows) {

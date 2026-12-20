@@ -2,11 +2,13 @@
 #define SCANDETECTPAGE_H
 
 #include <QWidget>
+#include <QPointer>
 #include <optional>
 #include "commonoperation.h"
 #include "lorascanmodel.h"
 class lorascanmodel;
 class AppService;
+class TemplateMonitorHistoryDetailDialog;
 struct HitSummary;
 
 QT_BEGIN_NAMESPACE
@@ -39,12 +41,14 @@ private slots:
     void onHitReceived(const HitSummary &hit);
 
 private:
+    void updatePager();
     // 操作列点击：只有"详情"，弹窗展示该信号逐次命中明细（子表）
     void showDetail(int row);
 
     Ui::ScanDetectPage *ui;
     lorascanmodel *m_scanModel = nullptr;
     AppService *m_appService = nullptr;
+    QPointer<TemplateMonitorHistoryDetailDialog> m_detailDialog;   // 实时页打开中的详情弹窗
     void InitPagehelper();
     void InitUi();
 };

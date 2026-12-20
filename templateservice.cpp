@@ -475,6 +475,58 @@ QList<TemplateGuardItem> TemplateService::loadGuardItems(qint64 templateId, bool
     return out;
 }
 
+int TemplateService::guardItemCount(qint64 templateId)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return 0;
+    }
+    TemplateMapper mapper(db);
+    const int count = mapper.countGuardItems(templateId);
+    m_dm->release(db);
+    return count;
+}
+
+QList<TemplateGuardItem> TemplateService::guardItemPage(qint64 templateId, int offset, int limit)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return {};
+    }
+    TemplateMapper mapper(db);
+    const QList<TemplateGuardItem> out = mapper.selectGuardPage(templateId, offset, limit);
+    m_dm->release(db);
+    return out;
+}
+
+bool TemplateService::setGuardItemEnabled(qint64 id, bool on)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    const bool ok = mapper.updateGuardItemEnabled(id, on);
+    m_dm->release(db);
+    return ok;
+}
+
+bool TemplateService::removeGuardItem(qint64 id)
+{
+    QSqlDatabase db = m_dm->acquire(DbRole::System);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return false;
+    }
+    TemplateMapper mapper(db);
+    const bool ok = mapper.deleteGuardItem(id);
+    m_dm->release(db);
+    return ok;
+}
+
 TaskTemplate TemplateService::toTaskTemplate(const TemplateInfo &info)
 {
     TaskTemplate t;

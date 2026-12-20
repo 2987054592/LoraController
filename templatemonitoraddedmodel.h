@@ -24,6 +24,7 @@ public:
         NetworkColumn,          // 网络（按模板同步字推导）
         HeaderColumn,           // 可选头
         IqColumn,               // IQ 翻转
+        LdroColumn,             // 低速率优化
         CrColumn,               // CR 掩码
         CrcColumn,              // CRC
         CreatedAtColumn,        // 添加时间

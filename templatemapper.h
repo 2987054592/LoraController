@@ -248,10 +248,10 @@ public:
         QSqlQuery q(m_db);
         q.prepare(QStringLiteral(
             "INSERT INTO template_monitor ("
-            "template_id, is_enable, freq_hz, sf, bw, cr, size, size_max, "
+            "template_id, is_enable, freq_hz, sf, bw, cr, size, size_max, ldro, "
             "iq_reverse, crc_enable, header, history_type, history_id, created_at) "
             "VALUES ("
-            ":tid, :en, :freq, :sf, :bw, :cr, :size, :sizemax, "
+            ":tid, :en, :freq, :sf, :bw, :cr, :size, :sizemax, :ldro, "
             ":iq, :crc, :hd, :ht, :hid, :created)"));
         const qint64 now = QDateTime::currentMSecsSinceEpoch();   // 落库时间在 Mapper 生成
         for (const TemplateMonitorItem &it : items) {
@@ -263,6 +263,7 @@ public:
             q.bindValue(QStringLiteral(":cr"), int(it.crMask));
             q.bindValue(QStringLiteral(":size"), int(it.size));
             q.bindValue(QStringLiteral(":sizemax"), int(it.sizeMax));
+            q.bindValue(QStringLiteral(":ldro"), int(it.ldro));
             q.bindValue(QStringLiteral(":iq"), it.iqReverse ? 1 : 0);
             q.bindValue(QStringLiteral(":crc"), it.crcEnable ? 1 : 0);
             q.bindValue(QStringLiteral(":hd"), it.header ? 1 : 0);
@@ -396,10 +397,10 @@ public:
         QSqlQuery q(m_db);
         q.prepare(QStringLiteral(
             "INSERT INTO template_guard ("
-            "template_id, is_enable, freq_hz, sf, bw, cr, size, "
+            "template_id, is_enable, freq_hz, sf, bw, cr, size, ldro, "
             "iq_reverse, crc_enable, header, history_type, history_id) "
             "VALUES ("
-            ":tid, :en, :freq, :sf, :bw, :cr, :size, "
+            ":tid, :en, :freq, :sf, :bw, :cr, :size, :ldro, "
             ":iq, :crc, :hd, :ht, :hid)"));
         for (const TemplateGuardItem &it : items) {
             q.bindValue(QStringLiteral(":tid"), it.templateId);
@@ -409,6 +410,7 @@ public:
             q.bindValue(QStringLiteral(":bw"), int(it.bw));
             q.bindValue(QStringLiteral(":cr"), int(it.cr));
             q.bindValue(QStringLiteral(":size"), int(it.size));
+            q.bindValue(QStringLiteral(":ldro"), int(it.ldro));
             q.bindValue(QStringLiteral(":iq"), it.iqReverse ? 1 : 0);
             q.bindValue(QStringLiteral(":crc"), it.crcEnable ? 1 : 0);
             q.bindValue(QStringLiteral(":hd"), it.header ? 1 : 0);
@@ -440,6 +442,7 @@ public:
                 it.bw = quint8(q.value(QStringLiteral("bw")).toUInt());
                 it.cr = quint8(q.value(QStringLiteral("cr")).toUInt());
                 it.size = quint16(q.value(QStringLiteral("size")).toUInt());
+                it.ldro = quint8(q.value(QStringLiteral("ldro")).toUInt());
                 it.iqReverse = q.value(QStringLiteral("iq_reverse")).toInt() != 0;
                 it.crcEnable = q.value(QStringLiteral("crc_enable")).toInt() != 0;
                 it.header = q.value(QStringLiteral("header")).toInt() != 0;
@@ -449,6 +452,72 @@ public:
             }
         }
         return out;
+    }
+
+    // 控守条目分页（"已添加"页）：COUNT + LIMIT/OFFSET，排序按 id 倒序保证翻页稳定
+    int countGuardItems(qint64 templateId)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "SELECT COUNT(*) FROM template_guard WHERE template_id=:id"));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (!q.exec() || !q.next())
+            return 0;
+        return q.value(0).toInt();
+    }
+
+    QList<TemplateGuardItem> selectGuardPage(qint64 templateId, int offset, int limit)
+    {
+        QList<TemplateGuardItem> out;
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "SELECT * FROM template_guard WHERE template_id=:id "
+            "ORDER BY id DESC LIMIT %1 OFFSET %2")
+            .arg(qMax(0, limit)).arg(qMax(0, offset)));
+        q.bindValue(QStringLiteral(":id"), templateId);
+        if (q.exec()) {
+            while (q.next()) {
+                TemplateGuardItem it;
+                it.id = q.value(QStringLiteral("id")).toLongLong();
+                it.templateId = templateId;
+                it.isEnable = q.value(QStringLiteral("is_enable")).toInt() != 0;
+                it.freqHz = q.value(QStringLiteral("freq_hz")).toUInt();
+                it.sf = quint8(q.value(QStringLiteral("sf")).toUInt());
+                it.bw = quint8(q.value(QStringLiteral("bw")).toUInt());
+                it.cr = quint8(q.value(QStringLiteral("cr")).toUInt());
+                it.size = quint16(q.value(QStringLiteral("size")).toUInt());
+                it.ldro = quint8(q.value(QStringLiteral("ldro")).toUInt());
+                it.iqReverse = q.value(QStringLiteral("iq_reverse")).toInt() != 0;
+                it.crcEnable = q.value(QStringLiteral("crc_enable")).toInt() != 0;
+                it.header = q.value(QStringLiteral("header")).toInt() != 0;
+                it.historyType = qint8(q.value(QStringLiteral("history_type")).toInt());
+                it.historyId = q.value(QStringLiteral("history_id")).toLongLong();
+                out.append(it);
+            }
+        }
+        return out;
+    }
+
+    bool updateGuardItemEnabled(qint64 id, bool on)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral(
+            "UPDATE template_guard SET is_enable=:en WHERE id=:id"));
+        q.bindValue(QStringLiteral(":en"), on ? 1 : 0);
+        q.bindValue(QStringLiteral(":id"), id);
+        if (!q.exec())
+            return false;
+        return q.numRowsAffected() > 0;
+    }
+
+    bool deleteGuardItem(qint64 id)
+    {
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("DELETE FROM template_guard WHERE id=:id"));
+        q.bindValue(QStringLiteral(":id"), id);
+        if (!q.exec())
+            return false;
+        return q.numRowsAffected() > 0;
     }
 
     // ---- 控守策略（template_guard_profile，1:1）----
@@ -507,6 +576,7 @@ private:
             it.crMask = quint8(q.value(QStringLiteral("cr")).toUInt());
             it.size = quint16(q.value(QStringLiteral("size")).toUInt());
             it.sizeMax = quint16(q.value(QStringLiteral("size_max")).toUInt());
+            it.ldro = quint8(q.value(QStringLiteral("ldro")).toUInt());
             it.iqReverse = q.value(QStringLiteral("iq_reverse")).toInt() != 0;
             it.crcEnable = q.value(QStringLiteral("crc_enable")).toInt() != 0;
             it.header = q.value(QStringLiteral("header")).toInt() != 0;

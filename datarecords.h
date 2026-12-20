@@ -56,8 +56,9 @@ public:
     // 统一历史视图（三张主表 UNION ALL，dataType 区分扫描/重点监测/控守；SQL 在 HistoryMapper）。
     // 主表一行 = 同任务内 (freq_hz, bw, sf) 的一条信号；按选中的任务 id 集合查询（可多选）。
     // captureCount（kind=2 行数）与 rxConfirmed 由明细表统计派生。
-    int historyCount(const QList<qint64> &taskIds) const;
+    int historyCount(const QList<qint64> &taskIds, const MonitorHistoryFilter &filter = {}) const;
     QList<MonitorHistoryRow> historyPage(const QList<qint64> &taskIds,
+                                         const MonitorHistoryFilter &filter,
                                          int offset, int limit) const;
     // 某条主表行对应的明细（captured_at 升序逐次展开；dataType 决定查哪张明细表）
     QList<HitDetailRow> historyDetails(qint64 mainId, int dataType) const;

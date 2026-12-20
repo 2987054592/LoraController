@@ -64,12 +64,24 @@ public:
     void applyHit(const keyMonitorRow &hit, const HitDetailRow &detail);
     void clearRows();
     void removeRowAt(int row);
+    // row 为当前页内的视图行号（0..rowCount()-1），内部换算回全量行
     std::optional<keyMonitorRow> rowAt(int row) const;
+
+    // 分页：模型持有全量行，视图只展示当前页（页面用/pagehelper 驱动）
+    void setPage(int page);
+    void setPageSize(int size);
+    int page() const;
+    int pageSize() const;
+    int pageCount() const;
+    int totalCount() const;
 
     static QString networkText(const keyMonitorRow &row);
 
 private:
+    int pageOffset() const;
     QList<keyMonitorRow> m_rows;
+    int m_page = 1;
+    int m_pageSize = 10;
 };
 
 #endif // KEYMONITORMODEL_H

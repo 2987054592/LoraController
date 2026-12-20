@@ -118,6 +118,9 @@ QVariant templatemonitoraddedmodel::data(const QModelIndex &index, int role) con
         case IqColumn:        return paramsUnknown ? QStringLiteral("-")
                                                   : (row.iqReverse ? QStringLiteral("是")
                                                                    : QStringLiteral("否"));
+        case LdroColumn:      return paramsUnknown ? QStringLiteral("-")
+                                                  : (row.ldro ? QStringLiteral("是")
+                                                              : QStringLiteral("否"));
         case CrColumn:        return paramsUnknown ? QStringLiteral("-") : crMaskText(row.crMask);
         case CrcColumn:       return paramsUnknown ? QStringLiteral("-")
                                                   : (row.crcEnable ? QStringLiteral("开启")
@@ -183,6 +186,7 @@ QVariant templatemonitoraddedmodel::headerData(int section, Qt::Orientation orie
     case NetworkColumn:   return "网络";
     case HeaderColumn:    return "可选头";
     case IqColumn:        return "IQ 翻转";
+    case LdroColumn:      return "LDRO";
     case CrColumn:        return "CR 掩码";
     case CrcColumn:       return "CRC";
     case CreatedAtColumn: return "添加时间";
@@ -268,6 +272,8 @@ void templatemonitoraddedmodel::sort(int column, Qt::SortOrder order)
                 return a.header < b.header;
             case IqColumn:
                 return a.iqReverse < b.iqReverse;
+            case LdroColumn:
+                return a.ldro < b.ldro;
             case CrColumn:
                 return a.crMask < b.crMask;
             case CrcColumn:

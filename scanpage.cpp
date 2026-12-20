@@ -74,6 +74,7 @@ void ScanPage::setAppService(AppService *service)
 
     ui->scanDetectTab->setAppService(service);
     ui->keyMonitorTab->setAppService(service);
+    ui->guardTab->setAppService(service);
 }
 
 void ScanPage::setDataService(DataService *service)
@@ -81,6 +82,7 @@ void ScanPage::setDataService(DataService *service)
     m_dataService = service;
 
     ui->keyMonitorTab->setDataService(service);
+    ui->guardTab->setDataService(service);
     refreshQuickTemplates();
 }
 

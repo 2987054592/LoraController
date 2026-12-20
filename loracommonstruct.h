@@ -169,6 +169,15 @@ struct MonitorHistoryRow {
     int     dataType = 1;           // 数据来源（统一历史视图）：0=扫描 1=重点监测 2=控守
 };
 
+// 历史记录筛选条件：未设置的字段表示不限
+struct MonitorHistoryFilter {
+    int dataType = -1;              // 模板类型：0=扫描 1=重点监测 2=控守 -1=全部
+    int freqBand = 0;               // 频段：0=全部 1=433MHz 2=868MHz（以 600MHz 分界）
+    int bw = 0;                     // 带宽编码：0=全部 4=125K 5=250K 6=500K
+    int sf = 0;                     // SF：0=全部 6..12
+    bool includeScan = false;       // 是否纳入扫描会话数据（重点监测模板包含，控守模板不包含）
+};
+
 // 命中明细行：明细表（scan_record / primary_monitor_record / guard_record）的一行 = 一次命中上报。
 // 详情弹窗按 captured_at 升序逐次展开。
 struct HitDetailRow {

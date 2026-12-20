@@ -2,12 +2,14 @@
 #define KEYMONITORPAGE_H
 
 #include <QWidget>
+#include <QPointer>
 
 #include "commonoperation.h"
 
 class AppService;
 class DataService;
 class keymonitormodel;
+class TemplateMonitorHistoryDetailDialog;
 struct HitSummary;
 
 QT_BEGIN_NAMESPACE
@@ -39,6 +41,8 @@ private slots:
 
 private:
     void initTable();
+    void initPageHelper();              // 底部分页条：页大小/上下页/跳页
+    void updatePager();                 // 把模型当前页与总页数同步到分页条
     void showDetail(int row);           // 详情：弹窗展示该主表行的逐次命中明细（子表）
     void refreshSyncWord();             // 同步字是模板级信息，会话开场时取一次
 
@@ -46,6 +50,7 @@ private:
     keymonitormodel *m_model = nullptr;
     AppService *m_appService = nullptr;
     DataService *m_dataService = nullptr;
+    QPointer<TemplateMonitorHistoryDetailDialog> m_detailDialog;   // 实时页打开中的详情弹窗
     quint16 m_syncWord = 0x3444;        // 当前会话模板的同步字（网络列由此推导）
 };
 

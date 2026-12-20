@@ -28,9 +28,46 @@ QString bwText(quint8 bw)
 
 lorascanmodel::lorascanmodel(QObject *parent) : QAbstractTableModel(parent) {}
 
+int lorascanmodel::pageOffset() const
+{
+    return (m_page - 1) * m_pageSize;
+}
+
+void lorascanmodel::setPage(int page)
+{
+    const int target = qBound(1, page, pageCount());
+    if (target == m_page) {
+        return;
+    }
+    beginResetModel();
+    m_page = target;
+    endResetModel();
+}
+
+void lorascanmodel::setPageSize(int size)
+{
+    if (size <= 0 || size == m_pageSize) {
+        return;
+    }
+    beginResetModel();
+    m_pageSize = size;
+    m_page = qBound(1, m_page, pageCount());
+    endResetModel();
+}
+
+int lorascanmodel::page() const { return m_page; }
+int lorascanmodel::pageSize() const { return m_pageSize; }
+int lorascanmodel::pageCount() const {
+    return qMax(1, (m_scanList.size() + m_pageSize - 1) / m_pageSize);
+}
+
 int lorascanmodel::rowCount(const QModelIndex &parent) const {
     Q_UNUSED(parent);
-    return m_scanList.size();
+    const int offset = pageOffset();
+    if (offset >= m_scanList.size()) {
+        return 0;
+    }
+    return qMin(m_pageSize, m_scanList.size() - offset);
 }
 
 int lorascanmodel::columnCount(const QModelIndex &parent) const {
@@ -42,8 +79,12 @@ QVariant lorascanmodel::data(const QModelIndex &index, int role) const {
     if (!index.isValid()) {
         return QVariant();
     }
+    const int absRow = pageOffset() + index.row();
+    if (index.row() < 0 || absRow < 0 || absRow >= m_scanList.size()) {
+        return QVariant();
+    }
     if (role == Qt::DisplayRole) {
-        const scanStruct &info = m_scanList.at(index.row());
+        const scanStruct &info = m_scanList.at(absRow);
         switch (index.column()) {
         case HzColumn:
             return QString::number(info.freq_hz / 1000000.0, 'f', 3) + " MHz";
@@ -90,9 +131,24 @@ QVariant lorascanmodel::headerData(int section, Qt::Orientation orientation, int
 }
 
 void lorascanmodel::addScan(const scanStruct &info) {
-    beginInsertRows(QModelIndex(), m_scanList.size(), m_scanList.size());
-    m_scanList.append(info);
-    endInsertRows();
+    const int oldTotal = m_scanList.size();
+    const int oldPageCount = pageCount();
+    const int offset = pageOffset();
+    const bool onLastPage = (m_page == oldPageCount);
+    const bool fitsCurrentPage = (oldTotal >= offset && oldTotal < offset + m_pageSize);
+    if (fitsCurrentPage) {
+        const int pos = oldTotal - offset;
+        beginInsertRows(QModelIndex(), pos, pos);
+        m_scanList.append(info);
+        endInsertRows();
+    } else if (onLastPage) {
+        beginResetModel();
+        m_scanList.append(info);
+        m_page = pageCount();
+        endResetModel();
+    } else {
+        m_scanList.append(info);
+    }
 }
 
 void lorascanmodel::applyScan(const scanStruct &info, const HitDetailRow &detail) {
@@ -117,7 +173,10 @@ void lorascanmodel::applyScan(const scanStruct &info, const HitDetailRow &detail
             item.frame_cnt = info.frame_cnt;
         }
         item.details.append(detail);
-        emit dataChanged(index(row, 0), index(row, ColumnCount - 1));
+        const int viewRow = row - pageOffset();
+        if (viewRow >= 0 && viewRow < rowCount()) {
+            emit dataChanged(index(viewRow, 0), index(viewRow, ColumnCount - 1));
+        }
         return;
     }
     scanStruct added = info;
@@ -127,20 +186,23 @@ void lorascanmodel::applyScan(const scanStruct &info, const HitDetailRow &detail
 }
 
 void lorascanmodel::clearScans() {
-    if (m_scanList.isEmpty()) {
+    if (m_scanList.isEmpty() && m_page == 1) {
         return;
     }
     beginResetModel();
     m_scanList.clear();
+    m_page = 1;
     endResetModel();
 }
 
 void lorascanmodel::removeScanAt(int row) {
-    if (row < 0 || row >= m_scanList.size())
+    const int absRow = pageOffset() + row;
+    if (row < 0 || absRow < 0 || absRow >= m_scanList.size())
         return;
-    beginRemoveRows(QModelIndex(), row, row);
-    m_scanList.removeAt(row);
-    endRemoveRows();
+    beginResetModel();
+    m_scanList.removeAt(absRow);
+    m_page = qBound(1, m_page, pageCount());
+    endResetModel();
 }
 
 int lorascanmodel::scanCount() const {
@@ -148,9 +210,10 @@ int lorascanmodel::scanCount() const {
 }
 
 std::optional<scanStruct> lorascanmodel::scanAt(int row) const {
-    if (row < 0 || row >= m_scanList.size())
+    const int absRow = pageOffset() + row;
+    if (row < 0 || absRow < 0 || absRow >= m_scanList.size())
         return std::nullopt;
-    return m_scanList.at(row);
+    return m_scanList.at(absRow);
 }
 
 void lorascanmodel::sort(int column, Qt::SortOrder order) {

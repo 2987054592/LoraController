@@ -47,6 +47,15 @@ void TaskSearchPage::setTemplateId(qint64 templateId)
     reload();
 }
 
+void TaskSearchPage::setAllowedTypes(const QList<TemplateType> &types)
+{
+    if (m_allowedTypes == types) {
+        return;
+    }
+    m_allowedTypes = types;
+    reload();
+}
+
 void TaskSearchPage::reload()
 {
     clearTasks();
@@ -72,6 +81,11 @@ void TaskSearchPage::reload()
     // 这样"切回本页触发重查"不会把用户刚选的任务清掉
     const QList<qint64> previous = m_lastEmitted;
     for (const TaskRecordInfo &task : tasks) {
+        // 历史页只从重点监测/控守会话里找：其他类型的任务不列出来
+        if (!m_allowedTypes.isEmpty()
+                && !m_allowedTypes.contains(TemplateType(task.templateType))) {
+            continue;
+        }
         const QString name = task.templateName.isEmpty()
                 ? QStringLiteral("任务 #%1").arg(task.id)
                 : task.templateName;

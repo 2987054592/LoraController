@@ -178,6 +178,7 @@ void TemplateMonitorAddDialog::onConfirm()
     item.crMask = crMask;
     item.size = quint16(sizeMin);
     item.sizeMax = quint16(sizeMax);
+    item.ldro = ui->checkBox_7->isChecked() ? 1 : 0;
     item.iqReverse = ui->checkBox->isChecked();
     item.crcEnable = ui->checkBox_2->isChecked();
     item.header = header;

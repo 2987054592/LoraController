@@ -224,7 +224,7 @@ private:
         req.bw        = it.bw;
         req.cr        = firstCr(it.crMask);
         req.crMask    = it.crMask;             // 任务层按位图逐 CR 遍历（位图单位时为固定参数）
-        req.ldro      = 0;
+        req.ldro      = it.ldro;
         req.crc       = it.crcEnable ? 1 : 0;
         req.pktLen    = quint8(it.size);
         req.syncWord  = syncWord;              // 同步字为模板级（条目表不再存）
@@ -242,7 +242,7 @@ private:
         req.sf        = it.sf;
         req.bw        = it.bw;
         req.cr        = it.cr;
-        req.ldro      = 0;
+        req.ldro      = it.ldro;
         req.crc       = it.crcEnable ? 1 : 0;
         req.pktLen    = it.size > 0 ? quint8(it.size) : quint8(255);  // 0=未知按最大包长收
         req.syncWord  = syncWord;              // 同步字为模板级（条目表不再存）

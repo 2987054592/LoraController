@@ -62,9 +62,20 @@ public:
     void clearScans();
     void removeScanAt(int row);
     int scanCount() const;
+    // row 为当前页内的视图行号
     std::optional<scanStruct> scanAt(int row) const;
+
+    // 分页：模型持有全量行，视图只展示当前页
+    void setPage(int page);
+    void setPageSize(int size);
+    int page() const;
+    int pageSize() const;
+    int pageCount() const;
 private:
+    int pageOffset() const;
     QList<scanStruct> m_scanList;
+    int m_page = 1;
+    int m_pageSize = 10;
 };
 
 #endif // LORASCANMODEL_H

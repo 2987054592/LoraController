@@ -131,7 +131,8 @@ QList<HitSummary> MonitorDataService::hitsForTask(qint64 taskId) const
     return out;
 }
 
-int MonitorDataService::historyCount(const QList<qint64> &taskIds) const
+int MonitorDataService::historyCount(const QList<qint64> &taskIds,
+                                     const MonitorHistoryFilter &filter) const
 {
     if (taskIds.isEmpty()) {
         return 0;
@@ -142,12 +143,13 @@ int MonitorDataService::historyCount(const QList<qint64> &taskIds) const
         return 0;
     }
     HistoryMapper mapper(db);
-    const int count = mapper.count(taskIds);
+    const int count = mapper.count(taskIds, filter);
     m_dm->release(db);
     return count;
 }
 
 QList<MonitorHistoryRow> MonitorDataService::historyPage(const QList<qint64> &taskIds,
+                                                          const MonitorHistoryFilter &filter,
                                                           int offset, int limit) const
 {
     QList<MonitorHistoryRow> out;
@@ -160,7 +162,7 @@ QList<MonitorHistoryRow> MonitorDataService::historyPage(const QList<qint64> &ta
         return out;
     }
     HistoryMapper mapper(db);
-    out = mapper.selectPage(taskIds, offset, limit);
+    out = mapper.selectPage(taskIds, filter, offset, limit);
     m_dm->release(db);
     return out;
 }

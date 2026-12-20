@@ -17,14 +17,21 @@ class TemplateMonitorHistoryWidget;
 }
 QT_END_NAMESPACE
 
-// 重点监测页的"历史检测记录"页签（占位骨架，界面布局在 .ui 里自行设计）。
-// 与 TemplateMonitorWidget 同一套入口：setTemplateId / reload / save。
+// "历史检测记录"页签：重点监测与控守模板共用同一套历史查询；
+// 重点监测模板历史可纳入扫描会话（数据类型含扫描），控守模板只含重点监测与控守；
+// 区别还在"添加到模板"写入 template_monitor 还是 template_guard。
+enum class HistoryTarget {
+    Monitor,    // 添加到重点监测条目（template_monitor）
+    Guard,      // 添加到控守条目（template_guard，唯一固定参数）
+};
+
 class TemplateMonitorHistoryWidget : public QWidget
 {
     Q_OBJECT
 public:
     explicit TemplateMonitorHistoryWidget(DataService *service, qint64 templateId,
-                                          QWidget *parent = nullptr);
+                                          QWidget *parent = nullptr,
+                                          HistoryTarget target = HistoryTarget::Monitor);
     ~TemplateMonitorHistoryWidget() override;
 
     // 模板切换后重挂模板 id（删除模板时 id 会变成 -1）
@@ -40,6 +47,12 @@ signals:
 
 private:
     void initTable();
+    // 顶部筛选条：数据类型/频率/带宽/SF 选项与"筛选/全部"按钮
+    void initFilter();
+    // 按当前下拉框取值刷新筛选条件并重查第一页
+    void applyFilter();
+    // 所有下拉框回到"全部"并重查
+    void resetFilter();
     // 分页条：每页条数 / 上一页 / 下一页 / 跳页
     void initPageHelper();
     // 按当前页去库里查一页，灌进模型并同步分页条（分页由 SQL 的 LIMIT/OFFSET 完成）
@@ -65,6 +78,7 @@ private:
     templatemonitorhistorymodel *m_model = nullptr;
     DataService *m_service = nullptr;
     qint64 m_templateId = 0;
+    HistoryTarget m_target = HistoryTarget::Monitor;
     // 分页状态：总条数由 COUNT 查得，行数据每次翻页现查（界面不缓存全量）
     int m_page = 1;
     int m_pageSize = 10;
@@ -75,6 +89,8 @@ private:
     // 左侧任务搜索页勾选的任务 id（task_record.id，可多选）。
     // 空 = 用户还没选任务，本页不给数据：tableview 只展示所选任务的主表行
     QList<qint64> m_taskIds;
+    // 顶部筛选条当前生效的条件（点"筛选"时按下拉框刷新，点"全部"清空）
+    MonitorHistoryFilter m_filter;
 };
 
 #endif // TEMPLATEMONITORHISTORYWIDGET_H

@@ -86,6 +86,7 @@ struct TemplateMonitorItem {
     quint8  crMask = 0x0F;          // bit0=CR1 … bit3=CR4
     quint16 size = 255;             // 数据长度：起始值（0=未知，历史导入时命中帧没带长度）
     quint16 sizeMax = 0;            // 数据长度：终止值（<= size 视为单值）
+    quint8  ldro = 0;               // 低速率优化（命中帧确认值）
     bool    iqReverse = false;
     bool    crcEnable = false;
     bool    header = false;         // 0=显式 1=隐式
@@ -113,6 +114,7 @@ struct TemplateGuardItem {
     quint8  bw = 4;
     quint8  cr = 1;                 // 单值 1..4
     quint16 size = 255;
+    quint8  ldro = 0;               // 低速率优化（命中帧确认值）
     bool    iqReverse = false;
     bool    crcEnable = false;
     bool    header = false;
@@ -176,6 +178,11 @@ public:
     bool saveGuardItems(qint64 templateId, const QList<TemplateGuardItem> &items,
                         bool clearWhenEmpty = true);
     QList<TemplateGuardItem> loadGuardItems(qint64 templateId, bool all);
+    // "已添加"页的分页查询 + 单行启停/删除
+    int guardItemCount(qint64 templateId);
+    QList<TemplateGuardItem> guardItemPage(qint64 templateId, int offset, int limit);
+    bool setGuardItemEnabled(qint64 id, bool on);
+    bool removeGuardItem(qint64 id);
 
     // 供 UI 创建"会话身份模板"用（id=DB id，name/type 对齐）。
     static TaskTemplate toTaskTemplate(const TemplateInfo &info);

@@ -55,10 +55,61 @@ keymonitormodel::keymonitormodel(QObject *parent)
 {
 }
 
+int keymonitormodel::pageOffset() const
+{
+    return (m_page - 1) * m_pageSize;
+}
+
+int keymonitormodel::page() const
+{
+    return m_page;
+}
+
+int keymonitormodel::pageSize() const
+{
+    return m_pageSize;
+}
+
+int keymonitormodel::pageCount() const
+{
+    return qMax(1, (m_rows.size() + m_pageSize - 1) / m_pageSize);
+}
+
+int keymonitormodel::totalCount() const
+{
+    return m_rows.size();
+}
+
+void keymonitormodel::setPage(int page)
+{
+    const int target = qBound(1, page, pageCount());
+    if (target == m_page) {
+        return;
+    }
+    beginResetModel();
+    m_page = target;
+    endResetModel();
+}
+
+void keymonitormodel::setPageSize(int size)
+{
+    if (size <= 0 || size == m_pageSize) {
+        return;
+    }
+    beginResetModel();
+    m_pageSize = size;
+    m_page = qBound(1, m_page, pageCount());
+    endResetModel();
+}
+
 int keymonitormodel::rowCount(const QModelIndex &parent) const
 {
     Q_UNUSED(parent);
-    return m_rows.size();
+    const int offset = pageOffset();
+    if (offset >= m_rows.size()) {
+        return 0;
+    }
+    return qMin(m_pageSize, m_rows.size() - offset);
 }
 
 int keymonitormodel::columnCount(const QModelIndex &parent) const
@@ -69,10 +120,14 @@ int keymonitormodel::columnCount(const QModelIndex &parent) const
 
 QVariant keymonitormodel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.row() < 0 || index.row() >= m_rows.size()) {
+    if (!index.isValid()) {
         return QVariant();
     }
-    const keyMonitorRow &row = m_rows.at(index.row());
+    const int absRow = pageOffset() + index.row();
+    if (index.row() < 0 || absRow < 0 || absRow >= m_rows.size()) {
+        return QVariant();
+    }
+    const keyMonitorRow &row = m_rows.at(absRow);
 
     if (role == Qt::DisplayRole) {
         switch (index.column()) {
@@ -154,45 +209,71 @@ void keymonitormodel::applyHit(const keyMonitorRow &hit, const HitDetailRow &det
             row.sync_word = hit.sync_word;
         }
         row.details.append(detail);
-        emit dataChanged(index(i, 0), index(i, ColumnCount - 1));
+        const int viewRow = i - pageOffset();
+        if (viewRow >= 0 && viewRow < rowCount()) {
+            emit dataChanged(index(viewRow, 0), index(viewRow, ColumnCount - 1));
+        }
         return;
     }
 
     keyMonitorRow added = hit;
     added.details.clear();
     added.details.append(detail);
-    const int row = m_rows.size();
-    beginInsertRows(QModelIndex(), row, row);
-    m_rows.append(added);
-    endInsertRows();
+
+    const int oldTotal = m_rows.size();
+    const int oldPageCount = pageCount();
+    const int offset = pageOffset();
+    const bool onLastPage = (m_page == oldPageCount);
+    const bool fitsCurrentPage = (oldTotal >= offset && oldTotal < offset + m_pageSize);
+
+    if (fitsCurrentPage) {
+        // 当前页还有空位：直接在页内末尾插入
+        const int pos = oldTotal - offset;
+        beginInsertRows(QModelIndex(), pos, pos);
+        m_rows.append(added);
+        endInsertRows();
+    } else if (onLastPage) {
+        // 当前页已满且正好在最后一页：翻到新生成的最后一页展示新信号
+        beginResetModel();
+        m_rows.append(added);
+        m_page = pageCount();
+        endResetModel();
+    } else {
+        // 新信号落在后面的页，当前页内容不变（分页条页数由页面刷新）
+        m_rows.append(added);
+    }
 }
 
 void keymonitormodel::clearRows()
 {
-    if (m_rows.isEmpty()) {
+    if (m_rows.isEmpty() && m_page == 1) {
         return;
     }
     beginResetModel();
     m_rows.clear();
+    m_page = 1;
     endResetModel();
 }
 
 void keymonitormodel::removeRowAt(int row)
 {
-    if (row < 0 || row >= m_rows.size()) {
+    const int absRow = pageOffset() + row;
+    if (row < 0 || absRow < 0 || absRow >= m_rows.size()) {
         return;
     }
-    beginRemoveRows(QModelIndex(), row, row);
-    m_rows.removeAt(row);
-    endRemoveRows();
+    beginResetModel();
+    m_rows.removeAt(absRow);
+    m_page = qBound(1, m_page, pageCount());
+    endResetModel();
 }
 
 std::optional<keyMonitorRow> keymonitormodel::rowAt(int row) const
 {
-    if (row < 0 || row >= m_rows.size()) {
+    const int absRow = pageOffset() + row;
+    if (row < 0 || absRow < 0 || absRow >= m_rows.size()) {
         return std::nullopt;
     }
-    return m_rows.at(row);
+    return m_rows.at(absRow);
 }
 
 void keymonitormodel::sort(int column, Qt::SortOrder order)

@@ -202,6 +202,13 @@
       </widget>
      </item>
      <item>
+      <widget class="QCheckBox" name="checkBox_7">
+       <property name="text">
+        <string>LDRO</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QCheckBox" name="checkBox_3">
        <property name="text">
         <string>CR1</string>

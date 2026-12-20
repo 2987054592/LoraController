@@ -519,14 +519,17 @@ class HistoryMapper
 public:
     explicit HistoryMapper(const QSqlDatabase &db) : m_db(db) {}
 
-    int count(const QList<qint64> &taskIds) const
+    int count(const QList<qint64> &taskIds, const MonitorHistoryFilter &filter = {}) const
     {
         if (taskIds.isEmpty()) {
             return 0;
         }
         QList<qint64> bindValues;
+        QString sql = QStringLiteral("SELECT COUNT(*) FROM (%1) WHERE 1=1")
+                          .arg(unionSql(taskIds, filter, &bindValues));
+        appendFilterSql(filter, &sql, &bindValues);
         QSqlQuery q(m_db);
-        if (!q.prepare(QStringLiteral("SELECT COUNT(*) FROM (%1)").arg(unionSql(taskIds, &bindValues)))) {
+        if (!q.prepare(sql)) {
             qWarning() << "[HistoryMapper] count prepare 失败:" << q.lastError().text();
             return 0;
         }
@@ -543,17 +546,21 @@ public:
     }
 
     // 主表分页：排序固定"最后捕获倒序"（dataType/id 兜底稳定翻页）
-    QList<MonitorHistoryRow> selectPage(const QList<qint64> &taskIds, int offset, int limit) const
+    QList<MonitorHistoryRow> selectPage(const QList<qint64> &taskIds,
+                                        const MonitorHistoryFilter &filter,
+                                        int offset, int limit) const
     {
         if (taskIds.isEmpty()) {
             return {};
         }
         QList<qint64> bindValues;
-        QSqlQuery q(m_db);
-        QString sql = QStringLiteral("SELECT * FROM (%1)").arg(unionSql(taskIds, &bindValues));
+        QString sql = QStringLiteral("SELECT * FROM (%1) WHERE 1=1")
+                          .arg(unionSql(taskIds, filter, &bindValues));
+        appendFilterSql(filter, &sql, &bindValues);
         sql += QStringLiteral(" ORDER BY last_capture_time DESC, dataType DESC, id DESC "
                               "LIMIT %1 OFFSET %2")
                    .arg(qMax(0, limit)).arg(qMax(0, offset));
+        QSqlQuery q(m_db);
         if (!q.prepare(sql)) {
             qWarning() << "[HistoryMapper] selectPage prepare 失败:" << q.lastError().text();
             return {};
@@ -616,13 +623,45 @@ private:
             .arg(table, marks.join(QLatin1Char(',')));
     }
 
-    QString unionSql(const QList<qint64> &taskIds, QList<qint64> *values) const
+    // 历史来源：重点监测 + 控守；重点监测模板可额外纳入扫描（scan_data / dataType=0），
+    // 控守模板只保留重点监测 + 控守，不纳入扫描
+    QString unionSql(const QList<qint64> &taskIds, const MonitorHistoryFilter &filter,
+                     QList<qint64> *values) const
     {
-        return segmentSql(QStringLiteral("scan_data"), 0, taskIds, values)
-             + QStringLiteral("\nUNION ALL\n")
-             + segmentSql(QStringLiteral("primary_monitor_data"), 1, taskIds, values)
+        QString sql;
+        if (filter.includeScan) {
+            sql += segmentSql(QStringLiteral("scan_data"), 0, taskIds, values)
+                 + QStringLiteral("\nUNION ALL\n");
+        }
+        sql += segmentSql(QStringLiteral("primary_monitor_data"), 1, taskIds, values)
              + QStringLiteral("\nUNION ALL\n")
              + segmentSql(QStringLiteral("guard_data"), 2, taskIds, values);
+        return sql;
+    }
+
+    // 筛选条件拼到外层 WHERE（? 占位符按追加顺序绑定到 values 末尾）
+    static void appendFilterSql(const MonitorHistoryFilter &filter, QString *sql,
+                                QList<qint64> *values)
+    {
+        if (filter.dataType >= 0 && filter.dataType <= 2) {
+            *sql += QStringLiteral(" AND dataType=?");
+            values->append(filter.dataType);
+        }
+        if (filter.freqBand == 1) {
+            *sql += QStringLiteral(" AND freq_hz<?");
+            values->append(600000000LL);        // 433MHz 频段
+        } else if (filter.freqBand == 2) {
+            *sql += QStringLiteral(" AND freq_hz>=?");
+            values->append(600000000LL);        // 868MHz 频段
+        }
+        if (filter.bw > 0) {
+            *sql += QStringLiteral(" AND bw=?");
+            values->append(filter.bw);
+        }
+        if (filter.sf > 0) {
+            *sql += QStringLiteral(" AND sf=?");
+            values->append(filter.sf);
+        }
     }
 
     // 按明细表统计捕获次数（kind=2 行数）与是否见过 RX 确认（kind=1）

@@ -2,3 +2,4 @@ build/
 .qtcreator/
 .idea/
 mcuDevelop/mcu
+.trae

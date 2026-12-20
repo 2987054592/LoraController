@@ -71,6 +71,13 @@ public:
     bool setMonitorItemEnabled(qint64 id, bool on);
     bool removeMonitorItem(qint64 id);
 
+    // ---- 控守"已添加"页（分页 + 单行启停/删除）----
+    int guardItemCount(qint64 templateId) const;
+    QList<TemplateGuardItem> guardItemPage(qint64 templateId,
+                                           int offset, int limit) const;
+    bool setGuardItemEnabled(qint64 id, bool on);
+    bool removeGuardItem(qint64 id);
+
     // 在线芯片全集：当前在线设备的全部芯片（UI 在线表展示用，与模板无关）。
     // 数据层不依赖设备层：来源由组合根注入（AppService::allOnlineChips）。
     QList<ChipRef> onlineChips() const;
@@ -103,8 +110,10 @@ public:
     // ---- 命中历史查询（三张主表 UNION ALL：scan/monitor/guard，dataType 区分，SQL 在 HistoryMapper）----
     // 按选中的任务 id 集合查询这些任务的主表行（可多选；一行 = 同频点同带宽同 SF 的一条信号，
     // 不再跨会话去重）；捕获次数（kind=2 明细行数）与是否 RX 确认由明细表统计派生。
-    int monitorHistoryCount(const QList<qint64> &taskIds) const;
+    int monitorHistoryCount(const QList<qint64> &taskIds,
+                            const MonitorHistoryFilter &filter = {}) const;
     QList<MonitorHistoryRow> monitorHistoryPage(const QList<qint64> &taskIds,
+                                                const MonitorHistoryFilter &filter,
                                                 int offset, int limit) const;
     // 某条主表行对应的明细（captured_at 升序逐次展开；dataType 决定查哪张明细表）
     QList<HitDetailRow> monitorHistoryDetails(qint64 mainId, int dataType) const;

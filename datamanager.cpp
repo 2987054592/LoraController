@@ -229,6 +229,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_monitor ("
                "cr INTEGER NOT NULL DEFAULT 15,"
                "size INTEGER NOT NULL DEFAULT 255,"
                "size_max INTEGER NOT NULL DEFAULT 0,"
+               "ldro INTEGER NOT NULL DEFAULT 0,"
                "iq_reverse INTEGER NOT NULL DEFAULT 0,"
                "crc_enable INTEGER NOT NULL DEFAULT 0,"
                "header INTEGER NOT NULL DEFAULT 0,"
@@ -265,6 +266,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_guard ("
                "bw INTEGER NOT NULL DEFAULT 4,"
                "cr INTEGER NOT NULL DEFAULT 1,"
                "size INTEGER NOT NULL DEFAULT 255,"
+               "ldro INTEGER NOT NULL DEFAULT 0,"
                "iq_reverse INTEGER NOT NULL DEFAULT 0,"
                "crc_enable INTEGER NOT NULL DEFAULT 0,"
                "header INTEGER NOT NULL DEFAULT 0,"
@@ -279,6 +281,14 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_guard ("
     }
     // 配置库的老表升级（新建库已带上这些列，这里是给已有 loraSystem.db 补列）
     if (!ensureColumn(q, QStringLiteral("template_monitor"), QStringLiteral("size_max"),
+                      QStringLiteral("INTEGER NOT NULL DEFAULT 0"))) {
+        return false;
+    }
+    if (!ensureColumn(q, QStringLiteral("template_monitor"), QStringLiteral("ldro"),
+                      QStringLiteral("INTEGER NOT NULL DEFAULT 0"))) {
+        return false;
+    }
+    if (!ensureColumn(q, QStringLiteral("template_guard"), QStringLiteral("ldro"),
                       QStringLiteral("INTEGER NOT NULL DEFAULT 0"))) {
         return false;
     }

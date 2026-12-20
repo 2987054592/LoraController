@@ -5,6 +5,7 @@
 #include "ctable.h"
 #include "dataservice.h"
 #include "keymonitormodel.h"
+#include "pagehelper.h"
 #include "templateservice.h"
 #include "templatemonitorhistorydetaildialog.h"
 
@@ -17,6 +18,11 @@ KeyMonitorPage::KeyMonitorPage(QWidget *parent)
 {
     ui->setupUi(this);
     initTable();
+    initPageHelper();
+    ui->splitter->setStretchFactor(0, 1);   // 表格吃掉剩余空间
+    ui->splitter->setStretchFactor(1, 0);   // 分页条保持固有高度
+    ui->splitter->setCollapsible(0, false);
+    ui->splitter->setCollapsible(1, false);
 }
 
 KeyMonitorPage::~KeyMonitorPage()
@@ -39,6 +45,37 @@ void KeyMonitorPage::initTable()
     // 列宽由 CTable 按内容自动算，这里只声明时间列（按完整时间戳兜宽）
     ui->tableView->setTimeColumns({ keymonitormodel::FirstCaptureColumn,
                                     keymonitormodel::LastCaptureColumn });
+}
+
+void KeyMonitorPage::initPageHelper()
+{
+    ui->widget->setComboxItem(QStringLiteral("10/页"), 10);
+    ui->widget->setComboxItem(QStringLiteral("20/页"), 20);
+    ui->widget->setComboxItem(QStringLiteral("50/页"), 50);
+    ui->widget->setComboxItem(QStringLiteral("100/页"), 100);
+    ui->widget->setPageRange(1, 1);
+
+    connect(ui->widget, &pagehelper::pageSizeChanged, this, [this](int size) {
+        m_model->setPageSize(size);
+        updatePager();
+    });
+    connect(ui->widget, &pagehelper::preVPageRequested, this, [this]() {
+        m_model->setPage(m_model->page() - 1);
+        updatePager();
+    });
+    connect(ui->widget, &pagehelper::nextPageRequested, this, [this]() {
+        m_model->setPage(m_model->page() + 1);
+        updatePager();
+    });
+    connect(ui->widget, &pagehelper::pageJumpRequested, this, [this](int page) {
+        m_model->setPage(page);
+        updatePager();
+    });
+}
+
+void KeyMonitorPage::updatePager()
+{
+    ui->widget->setPageRange(m_model->page(), m_model->pageCount());
 }
 
 void KeyMonitorPage::setAppService(AppService *service)
@@ -86,6 +123,7 @@ keymonitormodel *KeyMonitorPage::model() const
 void KeyMonitorPage::reload()
 {
     m_model->clearRows();
+    updatePager();
 }
 
 /* 同步字是模板级信息（命中帧不带），网络列也由它推导，所以会话开场时取一次 */
@@ -105,13 +143,10 @@ void KeyMonitorPage::refreshSyncWord()
     }
 }
 
-/* 只收重点监测会话的命中：扫描/控守会话的命中分别落在扫描页与控守页 */
+/* 按命中帧来源阶段分流：本页只收 MONITOR（phase=2）的命中 */
 void KeyMonitorPage::onHitReceived(const HitSummary &hit)
 {
-    if (!m_appService) {
-        return;
-    }
-    if (m_appService->currentTemplateType() != TemplateType::Primary) {
+    if (hit.phase != 2) {
         return;
     }
 
@@ -155,6 +190,10 @@ void KeyMonitorPage::onHitReceived(const HitSummary &hit)
     detail.capturedAtMs = nowMs;
 
     m_model->applyHit(row, detail);
+    updatePager();
+    if (m_detailDialog && m_detailDialog->matchesKey(row.freq_hz, row.bw, row.sf)) {
+        m_detailDialog->appendDetail(detail);
+    }
 }
 
 void KeyMonitorPage::onOperationClicked(int row, const commonoperation &operation)
@@ -181,6 +220,9 @@ void KeyMonitorPage::showDetail(int row)
             ++main.capture_count;
         }
     }
-    TemplateMonitorHistoryDetailDialog dialog(main, record->details, this);
-    dialog.exec();
+    auto *dialog = new TemplateMonitorHistoryDetailDialog(main, record->details, this);
+    m_detailDialog = dialog;
+    dialog->exec();
+    m_detailDialog = nullptr;
+    delete dialog;
 }

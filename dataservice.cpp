@@ -187,6 +187,29 @@ bool DataService::isDbAvailable() const
     return m_dm && m_dm->isReady();
 }
 
+// ---- 控守"已添加"页（分页 + 单行启停/删除）----
+
+int DataService::guardItemCount(qint64 templateId) const
+{
+    return m_templateService->guardItemCount(templateId);
+}
+
+QList<TemplateGuardItem> DataService::guardItemPage(qint64 templateId,
+                                                    int offset, int limit) const
+{
+    return m_templateService->guardItemPage(templateId, offset, limit);
+}
+
+bool DataService::setGuardItemEnabled(qint64 id, bool on)
+{
+    return m_templateService->setGuardItemEnabled(id, on);
+}
+
+bool DataService::removeGuardItem(qint64 id)
+{
+    return m_templateService->removeGuardItem(id);
+}
+
 // ---- 会话/命中落库 ----
 
 qint64 DataService::recordSession(qint64 templateId, const QString &name,
@@ -227,21 +250,23 @@ QList<TaskRecordInfo> DataService::taskRecords(qint64 fromMs, qint64 toMs, qint6
 
 // ---- 命中历史查询（三张主表 UNION ALL；按选中的任务 id 集合查询）----
 
-int DataService::monitorHistoryCount(const QList<qint64> &taskIds) const
+int DataService::monitorHistoryCount(const QList<qint64> &taskIds,
+                                     const MonitorHistoryFilter &filter) const
 {
     if (taskIds.isEmpty()) {
         return 0;
     }
-    return m_monitorDataService->historyCount(taskIds);
+    return m_monitorDataService->historyCount(taskIds, filter);
 }
 
 QList<MonitorHistoryRow> DataService::monitorHistoryPage(const QList<qint64> &taskIds,
+                                                          const MonitorHistoryFilter &filter,
                                                           int offset, int limit) const
 {
     if (taskIds.isEmpty()) {
         return {};
     }
-    return m_monitorDataService->historyPage(taskIds, offset, limit);
+    return m_monitorDataService->historyPage(taskIds, filter, offset, limit);
 }
 
 QList<HitDetailRow> DataService::monitorHistoryDetails(qint64 mainId, int dataType) const

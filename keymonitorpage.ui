@@ -6,13 +6,19 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>400</width>
-    <height>300</height>
+    <width>468</width>
+    <height>270</height>
    </rect>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
-    <widget class="CTable" name="tableView"/>
+    <widget class="QSplitter" name="splitter">
+     <property name="orientation">
+      <enum>Qt::Vertical</enum>
+     </property>
+     <widget class="CTable" name="tableView"/>
+     <widget class="pagehelper" name="widget" native="true"/>
+    </widget>
    </item>
   </layout>
  </widget>
@@ -21,6 +27,12 @@
    <class>CTable</class>
    <extends>QTableView</extends>
    <header>ctable.h</header>
+  </customwidget>
+  <customwidget>
+   <class>pagehelper</class>
+   <extends>QWidget</extends>
+   <header>pagehelper.h</header>
+   <container>1</container>
   </customwidget>
  </customwidgets>
  <resources/>
