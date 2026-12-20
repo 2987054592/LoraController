@@ -4,10 +4,9 @@
 #include "appservice.h"
 #include "ctable.h"
 #include "dataservice.h"
-#include "itaskparamsource.h"
 #include "keymonitormodel.h"
 #include "templateservice.h"
-#include "toastdialog.h"
+#include "templatemonitorhistorydetaildialog.h"
 
 #include <QDateTime>
 
@@ -29,9 +28,9 @@ void KeyMonitorPage::initTable()
 {
     ui->tableView->bindModel(m_model);
 
-    // 操作列只有一个动作：把该信号升为控守采集
+    // 操作列只有一个动作：查看详情（弹窗展示该信号逐次命中明细）
     ui->tableView->setOperations({
-        { commonoperation::GuardCapture, QStringLiteral("控守采集") },
+        { commonoperation::Detail, QStringLiteral("详情") },
     }, keymonitormodel::OperationColumn);
 
     connect(ui->tableView, &CTable::operationClicked,
@@ -116,7 +115,8 @@ void KeyMonitorPage::onHitReceived(const HitSummary &hit)
         return;
     }
 
-    const quint64 now = quint64(QDateTime::currentMSecsSinceEpoch());
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    const quint64 now = quint64(nowMs);
 
     keyMonitorRow row;
     row.freq_hz = hit.freqHz;
@@ -125,8 +125,7 @@ void KeyMonitorPage::onHitReceived(const HitSummary &hit)
     row.level = hit.level;
     row.first_capture_time = now;       // 合并时模型只保留第一次的值
     row.finally_capture_time = now;
-    // 检测次数按本次上报的帧数累加；固件没带帧数（0）时按 1 次计
-    row.detect_count = hit.frameCnt > 0 ? quint32(hit.frameCnt) : 1u;
+    row.frame_cnt = hit.frameCnt;
     row.sync_word = m_syncWord;
     row.header = (hit.header != 0);
     row.cr = hit.cr;
@@ -135,64 +134,53 @@ void KeyMonitorPage::onHitReceived(const HitSummary &hit)
     row.iq = hit.iq;
     row.data_len = hit.dataLen;
 
-    m_model->applyHit(row);
+    HitDetailRow detail;
+    detail.deviceId = hit.id;
+    detail.chip = hit.chip;
+    detail.freqHz = hit.freqHz;
+    detail.bw = hit.bw;
+    detail.sf = hit.sf;
+    detail.kind = hit.kind;
+    detail.cr = hit.cr;
+    detail.ldro = hit.ldro;
+    detail.crc = hit.crc;
+    detail.header = hit.header;
+    detail.iq = hit.iq;
+    detail.size = hit.dataLen;
+    detail.rssi = hit.rssi;
+    detail.snr = hit.snr;
+    detail.tag = hit.tag;
+    detail.frameCnt = hit.frameCnt;
+    detail.payload = hit.payload;
+    detail.capturedAtMs = nowMs;
+
+    m_model->applyHit(row, detail);
 }
 
 void KeyMonitorPage::onOperationClicked(int row, const commonoperation &operation)
 {
-    switch (operation.action()) {
-    case commonoperation::GuardCapture:
-        //guardCapture(row);
-        break;
-    default:
-        break;
+    if (operation.action() == commonoperation::Detail) {
+        showDetail(row);
     }
 }
 
-/* 控守采集：基底只补模板级字段（同步字/无限轮次），命中已确认的解调参数由 applyHit
- * 统一覆盖；候选沿用当前全部在线芯片，与扫描→控守升级的组装规则一致。 */
-void KeyMonitorPage::guardCapture(int row)
+/* 详情：把主表一行的逐次命中明细（子表）交给统一详情弹窗展示 */
+void KeyMonitorPage::showDetail(int row)
 {
-    if (!m_appService) {
-        return;
-    }
     const std::optional<keyMonitorRow> record = m_model->rowAt(row);
     if (!record.has_value()) {
         return;
     }
 
-    RxTaskRequest base;
-    if (m_dataService && m_dataService->paramSource()) {
-        base = m_dataService->paramSource()->guardBase(m_appService->currentTemplateId());
-    } else {
-        base.execTimes = 0;             // 无参数源时至少保证是控守
+    monitorHistoryRow main;
+    main.freq_hz = record->freq_hz;
+    main.bw = record->bw;
+    main.sf = record->sf;
+    for (const HitDetailRow &d : record->details) {
+        if (d.kind == 2) {
+            ++main.capture_count;
+        }
     }
-
-    HitSummary hit;
-    hit.freqHz = record->freq_hz;
-    hit.sf = record->sf;
-    hit.bw = record->bw;
-    hit.kind = 1;                       // 该行来自 RX 成功，参数已被真实解调验证
-    hit.cr = record->cr;
-    hit.ldro = record->ldro;
-    hit.crc = record->crc;
-    hit.header = record->header ? 1 : 0;
-    hit.iq = record->iq;
-    hit.dataLen = record->data_len;
-
-    RxLaunch launch;
-    launch.req = applyHit(base, hit);
-    launch.req.syncWord = record->sync_word;    // 该信号的同步字以行内为准
-    launch.candidates = m_appService->allOnlineChips();
-
-    if (launch.candidates.isEmpty()) {
-        ToastDialog::showToast(
-            QStringLiteral("控守采集启动失败：当前没有在线芯片"), false, this);
-        return;
-    }
-    if (m_appService->submitGuard(launch) <= 0) {
-        ToastDialog::showToast(QStringLiteral("控守采集启动失败"), false, this);
-        return;
-    }
-    ToastDialog::showToast(QStringLiteral("已启动控守采集"), true, this);
+    TemplateMonitorHistoryDetailDialog dialog(main, record->details, this);
+    dialog.exec();
 }

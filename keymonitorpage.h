@@ -16,8 +16,8 @@ class KeyMonitorPage;
 }
 QT_END_NAMESPACE
 
-// 重点检测页签：重点监测会话的实时命中列表（同频率+带宽+SF 合并成一行），
-// 操作列可把该信号直接升为控守采集。
+// 重点检测页签：重点监测会话的实时命中主表（同频率+带宽+SF 合并成一行信号），
+// 操作列只有"详情"，点击弹窗展示该信号逐次命中明细（子表）。
 class KeyMonitorPage : public QWidget
 {
     Q_OBJECT
@@ -39,7 +39,7 @@ private slots:
 
 private:
     void initTable();
-    void guardCapture(int row);
+    void showDetail(int row);           // 详情：弹窗展示该主表行的逐次命中明细（子表）
     void refreshSyncWord();             // 同步字是模板级信息，会话开场时取一次
 
     Ui::KeyMonitorPage *ui;

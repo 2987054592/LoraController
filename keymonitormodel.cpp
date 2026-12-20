@@ -82,7 +82,7 @@ QVariant keymonitormodel::data(const QModelIndex &index, int role) const
         case LevelColumn:        return row.level;
         case FirstCaptureColumn: return formatCaptureTime(row.first_capture_time);
         case LastCaptureColumn:  return formatCaptureTime(row.finally_capture_time);
-        case DetectCountColumn:  return row.detect_count;
+        case DetectCountColumn:  return row.frame_cnt;
         case SyncWordColumn:     return syncText(row.sync_word);
         case NetworkColumn:      return networkText(row);
         case HeaderColumn:       return headerText(row.header);
@@ -132,35 +132,38 @@ QVariant keymonitormodel::headerData(int section, Qt::Orientation orientation,
     return QVariant();
 }
 
-/* 同一信号再次被检测到就合并：首次捕获只在第一次落值，最后捕获与电平跟最新一次，
- * 检测次数累加。合并键取（频率, 带宽, SF）：这三个一变就是另一个信号了。
- * 电平只在非 0 时覆盖：CAD 检出带 RSSI，随后的 RX 确认命中不带 RSSI（0），
- * 直接覆盖会把 CAD 的电平冲成 0。 */
-void keymonitormodel::applyHit(const keyMonitorRow &hit)
+/* 同一信号再次被检测到就合并（主表口径）：首次捕获只在第一次落值，任何 kind 刷新最后捕获，
+ * 快照字段只有 RX 确认（kind=1）才刷新；每次命中都追加一条明细。 */
+void keymonitormodel::applyHit(const keyMonitorRow &hit, const HitDetailRow &detail)
 {
     for (int i = 0; i < m_rows.size(); ++i) {
         keyMonitorRow &row = m_rows[i];
         if (row.freq_hz != hit.freq_hz || row.bw != hit.bw || row.sf != hit.sf) {
             continue;
         }
-        if (hit.level != 0) {
-            row.level = hit.level;
-        }
         row.finally_capture_time = hit.finally_capture_time;
-        row.detect_count += hit.detect_count;
-        row.header = hit.header;
-        row.cr = hit.cr;
-        row.ldro = hit.ldro;
-        row.crc = hit.crc;
-        row.iq = hit.iq;
-        row.data_len = hit.data_len;
+        if (detail.kind == 1) {
+            row.level = hit.level;
+            row.frame_cnt = hit.frame_cnt;
+            row.header = hit.header;
+            row.cr = hit.cr;
+            row.ldro = hit.ldro;
+            row.crc = hit.crc;
+            row.iq = hit.iq;
+            row.data_len = hit.data_len;
+            row.sync_word = hit.sync_word;
+        }
+        row.details.append(detail);
         emit dataChanged(index(i, 0), index(i, ColumnCount - 1));
         return;
     }
 
+    keyMonitorRow added = hit;
+    added.details.clear();
+    added.details.append(detail);
     const int row = m_rows.size();
     beginInsertRows(QModelIndex(), row, row);
-    m_rows.append(hit);
+    m_rows.append(added);
     endInsertRows();
 }
 
@@ -212,7 +215,7 @@ void keymonitormodel::sort(int column, Qt::SortOrder order)
             case LevelColumn:        return a.level < b.level;
             case FirstCaptureColumn: return a.first_capture_time < b.first_capture_time;
             case LastCaptureColumn:  return a.finally_capture_time < b.finally_capture_time;
-            case DetectCountColumn:  return a.detect_count < b.detect_count;
+            case DetectCountColumn:  return a.frame_cnt < b.frame_cnt;
             case SyncWordColumn:     return a.sync_word < b.sync_word;
             case NetworkColumn:      return networkText(a) < networkText(b);
             case HeaderColumn:       return a.header < b.header;

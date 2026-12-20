@@ -4,6 +4,7 @@
 #include "ctable.h"
 #include "lorascanmodel.h"
 #include "appservice.h"
+#include "templatemonitorhistorydetaildialog.h"
 
 #include <QDateTime>
 
@@ -19,13 +20,18 @@ ScanDetectPage::ScanDetectPage(QWidget *parent)
     // 列宽由 CTable 按内容自动算，这里只声明时间列（按完整时间戳兜宽）
     ui->scanTable->setTimeColumns({ lorascanmodel::FirstCaptureColumn,
                                     lorascanmodel::FinallyCaptureColumn });
+    // 操作列只有"详情"：点击弹窗展示该信号逐次命中明细（子表）
     ui->scanTable->setOperations({
         { commonoperation::Detail, "详情" },
-        { commonoperation::Delete, "删除" },
     }, lorascanmodel::OperationColumn);
 
     connect(ui->scanTable, &CTable::operationClicked,
-            this, &ScanDetectPage::operationClicked);
+            this, [this](int row, const commonoperation &operation) {
+        if (operation.action() == commonoperation::Detail) {
+            showDetail(row);
+        }
+        emit operationClicked(row, operation);
+    });
 }
 
 ScanDetectPage::~ScanDetectPage()
@@ -69,27 +75,78 @@ void ScanDetectPage::setAppService(AppService *service)
             });
 }
 
-/* 命中上报 → 扫描结果表：一条命中一行，同频同 SF 合并到已有行 */
+/* 命中上报 → 扫描结果主表：同频同带宽同 SF 合并为一行信号，每次命中追加一条明细。
+ * 快照字段只在 kind=1（RX 确认）时由模型刷新，kind=2 只刷新最后捕获并追加明细。 */
 void ScanDetectPage::onHitReceived(const HitSummary &hit)
 {
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    const quint64 now = quint64(nowMs);
+
     scanStruct info;
     info.freq_hz = hit.freqHz;
+    info.bw = hit.bw;
     info.sf = hit.sf;
     info.level = hit.level;         // 电平：直接取下位机上报的 RSSI，在 AppService 里填好
-    info.capture_count = 1;         // 合并时由模型累加
-    info.key_monitoring = 0;        // 重点标记由用户操作决定，上报不置位
-
-    const quint64 now = quint64(QDateTime::currentMSecsSinceEpoch());
+    info.snr = hit.snr;
+    info.cr = hit.cr;
+    info.ldro = hit.ldro;
+    info.crc = hit.crc;
+    info.header = hit.header;
+    info.iq = hit.iq;
+    info.size = hit.dataLen;
+    info.tag = hit.tag;
+    info.frame_cnt = hit.frameCnt;
     info.first_capture_time = now;      // 新行即首次捕获时刻
     info.finally_capture_time = now;    // 合并时由模型刷新为最新时刻
 
+    HitDetailRow detail;
+    detail.deviceId = hit.id;
+    detail.chip = hit.chip;
+    detail.freqHz = hit.freqHz;
+    detail.bw = hit.bw;
+    detail.sf = hit.sf;
+    detail.kind = hit.kind;
+    detail.cr = hit.cr;
+    detail.ldro = hit.ldro;
+    detail.crc = hit.crc;
+    detail.header = hit.header;
+    detail.iq = hit.iq;
+    detail.size = hit.dataLen;
+    detail.rssi = hit.rssi;
+    detail.snr = hit.snr;
+    detail.tag = hit.tag;
+    detail.frameCnt = hit.frameCnt;
+    detail.payload = hit.payload;
+    detail.capturedAtMs = nowMs;
+
     const int before = m_scanModel->scanCount();
-    m_scanModel->applyScan(info);
+    m_scanModel->applyScan(info, detail);
 
     // 只有真的新增了行才滚到底：合并老行时不该打断用户当前浏览位置
     if (m_scanModel->scanCount() != before) {
         ui->scanTable->scrollToBottom();
     }
+}
+
+/* 详情：把主表一行的逐次命中明细（子表）交给统一详情弹窗展示 */
+void ScanDetectPage::showDetail(int row)
+{
+    const std::optional<scanStruct> record = m_scanModel->scanAt(row);
+    if (!record.has_value()) {
+        return;
+    }
+
+    monitorHistoryRow main;
+    main.freq_hz = record->freq_hz;
+    main.bw = record->bw;
+    main.sf = record->sf;
+    for (const HitDetailRow &d : record->details) {
+        if (d.kind == 2) {
+            ++main.capture_count;
+        }
+    }
+    TemplateMonitorHistoryDetailDialog dialog(main, record->details, this);
+    dialog.exec();
 }
 
 void ScanDetectPage::InitPagehelper() {

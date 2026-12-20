@@ -35,10 +35,13 @@ signals:
     void operationClicked(int row, const commonoperation &operation);
 
 private slots:
-    // 固件上报的命中 → 扫描结果表（同频同 SF 由模型合并）
+    // 固件上报的命中 → 扫描结果主表（同频同带宽同 SF 由模型合并，每次命中追加明细）
     void onHitReceived(const HitSummary &hit);
 
 private:
+    // 操作列点击：只有"详情"，弹窗展示该信号逐次命中明细（子表）
+    void showDetail(int row);
+
     Ui::ScanDetectPage *ui;
     lorascanmodel *m_scanModel = nullptr;
     AppService *m_appService = nullptr;
