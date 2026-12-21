@@ -63,6 +63,16 @@ void SessionRecordBridge::onHitReceived(const HitSummary &hit)
         return;   // 会话未落库或已结束：不归属任何会话
     }
 
+    // CR 探测命中照落库（对齐 New APQLoraUtils.cpp:537 "四次 CR 探测也需要保留在
+    // 重点监测原始记录中；仅在后续的参数/控守提升路径中把它们排除"）：降格为
+    // kind=2 —— 主表只刷 last_capture_time、不覆盖参数快照（等效 New 排除
+    // paramSingleUpdateHelper:843 / monitorParamUpdateHelper:804），明细照插，
+    // 历史页显示"CAD 疑似"可区分；升级计数已在 SignalTaskTracker 排除 isCrProbe。
+    HitSummary stored = hit;
+    if (hit.isCrProbe) {
+        stored.kind = 2;
+    }
+
     // 按命中帧 phase 路由三张命中表（1=SCAN 2=MONITOR 3=GUARD）——
     // 逐条命中的真实来源，与当前会话类型解耦：手动 submitMonitorScan（会话类型
     // Unknown）产生的 MONITOR 命中也能正确落 primary_monitor_data，不再错落 scan_data。
@@ -73,7 +83,7 @@ void SessionRecordBridge::onHitReceived(const HitSummary &hit)
     case 1:
     default: table = RecordTableType::ScanData;    break;
     }
-    if (m_data->recordHit(table, m_recordId, hit, hit.payload)) {
+    if (m_data->recordHit(table, m_recordId, stored, stored.payload)) {
         ++m_hitCount;
     }
 }

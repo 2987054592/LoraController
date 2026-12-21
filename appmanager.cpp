@@ -5,6 +5,7 @@
 #include "dataservice.h"
 #include "devicemanager.h"
 #include "sessionrecordbridge.h"
+#include "signaltasktracker.h"
 #include "taskmanager.h"
 #include "tcptransport.h"
 #include "tcpservice.h"
@@ -45,6 +46,12 @@ AppManager::AppManager(QObject *parent)
     /* 落库接线：会话/命中的落库规则封装在 SessionRecordBridge（组合根只组装，不写业务）。
      * 会话管理类*/
     m_recordBridge = new SessionRecordBridge(m_appService, m_dataService, this);
+
+    // 升级链（P2.12）：命中聚合/阈值判定/防重复派发。基底与组合表走参数源唯一实现
+    // DbParamSource（经 DataService::paramSource()），阈值走 DataService 门面 profile。
+    m_signalTracker = new SignalTaskTracker(m_appService, m_taskManager,
+                                            m_dataService->paramSource(),
+                                            m_dataService, this);
 }
 
 AppManager::~AppManager() = default;

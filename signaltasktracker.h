@@ -1,0 +1,555 @@
+#ifndef SIGNALTASKTRACKER_H
+#define SIGNALTASKTRACKER_H
+
+#include <QDateTime>
+#include <QHash>
+#include <QList>
+#include <QMetaObject>
+#include <QObject>
+
+#include "appservice.h"
+#include "dataservice.h"
+#include "itaskparamsource.h"
+#include "loracommonstruct.h"
+#include "taskmanager.h"
+#include "tasktemplate.h"
+#include "tasktypes.h"
+
+/* ============ 分桶聚合滑动窗口（P2.12 §4 拍板） ============
+ * key = 窗口内秒序号 quint16（0..windowSec-1；300 秒窗口需覆盖 0..299，quint8 不够）；
+ * value = 该秒命中数；只存非零秒桶；hit 时懒淘汰（淘汰条件左闭 <=）；
+ * 全空归零后清空重开窗（避免 slot 计算跳空）；每个测点一个窗口实例。
+ * 桶内另记写入绝对秒：cyclic key 无法区分"本周期"与"恰好整周期前"，
+ * 携带写入秒后，懒淘汰的 <= 左闭才有唯一语义（内存上限不变，仍 <= windowSec 个桶）。 */
+class SlidingWindowCounter
+{
+public:
+    void setWindowSec(quint32 sec) { m_windowSec = sec; m_buckets.clear(); m_total = 0; }
+    quint32 windowSec() const { return m_windowSec; }
+    bool enabled() const { return m_windowSec > 0; }
+
+    void add(qint64 nowMs, quint32 n = 1)
+    {
+        if (!enabled() || n == 0) {
+            return;
+        }
+        const quint32 nowSec = static_cast<quint32>(nowMs / 1000);
+        evictExpired(nowSec);
+        Bucket &b = m_buckets[static_cast<quint16>(nowSec % m_windowSec)];
+        b.cnt += n;
+        b.sec = nowSec;
+        m_total += n;
+    }
+
+    // 当前窗口内计数（读时顺带懒淘汰，读到的恒为有效窗口内计数）
+    quint32 count(qint64 nowMs)
+    {
+        if (!enabled()) {
+            return 0;
+        }
+        evictExpired(static_cast<quint32>(nowMs / 1000));
+        return m_total;
+    }
+
+private:
+    struct Bucket {
+        quint32 sec = 0;   // 写入绝对秒（跨周期判龄用）
+        quint32 cnt = 0;
+    };
+
+    // 懒淘汰：sec <= now - windowSec 视为过期（左闭 <=，P2.12 §4）
+    void evictExpired(quint32 nowSec)
+    {
+        if (m_buckets.isEmpty()) {
+            return;
+        }
+        const qint64 edge = static_cast<qint64>(nowSec) - static_cast<qint64>(m_windowSec);
+        for (auto it = m_buckets.begin(); it != m_buckets.end(); ) {
+            if (static_cast<qint64>(it.value().sec) <= edge) {
+                m_total -= it.value().cnt;
+                it = m_buckets.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        // 全空归零：清空重开窗，避免 slot 计算跳空（P2.12 §4）
+        if (m_total == 0) {
+            m_buckets.clear();
+        }
+    }
+
+    quint32 m_windowSec = 0;
+    QHash<quint16, Bucket> m_buckets;
+    quint32 m_total = 0;
+};
+
+/* ============ 信号键（计数与去重统一标准，2026-12-21 修订） ============
+ * 身份 = (freqHz, sf)：同频同 SF 视为同一信号，不按 bw 拆分——同一载波会在
+ * 多个 BW 组下被重复检出（固件 BW→SF→freq 循环），bw 参与身份会把同一信号
+ * 的计数/去重拆散。对齐 New：scan_data 归并 key 即 (freq, SF 组)，
+ * 升级去重按 scan_data.id 拦（onScanFurtherMon:888）。
+ * bw 不进身份，只作为触发命中快照（SignalEntry.bw）供派发组装 req.bw。 */
+inline quint64 scanSignalKey(quint32 freqHz, quint8 sf)
+{
+    return (static_cast<quint64>(freqHz) << 8) | sf;
+}
+
+/* 第二阈值键 = monitor_param 完整参数（P2.12 §5）：
+ * freq/bw/sf/cr/crc/iq/pktLen/syncWord/header（pktLen 取命中 dataLen）。
+ * 参数已全部确认（kind=1），按精确身份区分；cf. New checkAutoGuard 的
+ * monitor_param key（含 cr/crc/iq/size）。 */
+struct MonitorParamKey {
+    quint32 freqHz = 0;
+    quint16 syncWord = 0;
+    quint16 pktLen = 0;
+    quint8 bw = 0;
+    quint8 sf = 0;
+    quint8 cr = 0;
+    quint8 crc = 0;
+    quint8 iq = 0;
+    quint8 header = 0;
+    bool operator==(const MonitorParamKey &o) const {
+        return freqHz == o.freqHz && syncWord == o.syncWord && pktLen == o.pktLen
+                && bw == o.bw && sf == o.sf && cr == o.cr && crc == o.crc
+                && iq == o.iq && header == o.header;
+    }
+};
+
+inline uint qHash(const MonitorParamKey &k, uint seed = 0)
+{
+    const quint64 a = (static_cast<quint64>(k.freqHz) << 32)
+                    | (static_cast<quint64>(k.syncWord) << 16)
+                    | k.pktLen;
+    const quint64 b = (static_cast<quint64>(k.bw) << 40)
+                    | (static_cast<quint64>(k.sf) << 32)
+                    | (static_cast<quint64>(k.cr) << 24)
+                    | (static_cast<quint64>(k.crc) << 16)
+                    | (static_cast<quint64>(k.iq) << 8)
+                    | k.header;
+    return static_cast<uint>((a * 0x9E3779B97F4A7C15ULL)
+                             ^ ((b + 0x165667B19E3779F9ULL) * 0xC2B2AE3D27D4EB4FULL)
+                             ^ seed);
+}
+
+/* ============ SignalTaskTracker：升级链（P2.12，唯一缺口） ============
+ * 职责：命中聚合与阈值判定 → 防重复派发 → 升级任务派生。
+ *   扫描 → MonitorScan（先 crProbePlan 探测，收尾后派正式 monitorScanPlan 全量遍历）
+ *        → 确认达标直接 GuardTask（guardBase crMask=0x0F + applyHit，无 MonitorTask 中转）。
+ *
+ * 对齐 New 的三处拍板（2026-12-21 修订，覆盖 P2.12 原拍板）：
+ *   1. 不锁 CR：正式遍历矩阵只由 pollParam 决定（nextMonitorScanPollConfig:3871
+ *      只读 pollParam.crMask），探测结果仅落原始记录并被三处排除（utils:410/804/843）；
+ *   2. 探测命中照落库（utils:537 注释"四次 CR 探测也需要保留在重点监测原始记录中"），
+ *      降格 kind=2 由 SessionRecordBridge 处理，tracker 不消费探测命中；
+ *   3. 收尾即重建：正式 MonitorScan 一轮跑完重建下一轮（APQLoraManager.cpp:831-833），
+ *      Guard 收尾重建重派（:849-850，持续控守）；异常/用户停止不自动拉起（:931）。
+ *
+ * 阈值口径（P2.12 §3，不变）：
+ *   第一阈值：adTimeMin 窗口内同 (freqHz, sf) 命中 >= adCount（kind=1/2 都计入）；
+ *   第二阈值：acTimeMin 窗口内确认命中 >= acDetectCount（仅 kind=1 且非探测）；
+ *   acCount = 下发固件的控守执行次数（透传 Guard.execTimes），不参与阈值判定。
+ * 阈值归属：Scan 会话用 template_scan_profile；Primary 会话用 template_monitor_profile。
+ * 组合根组装（与 SessionRecordBridge 同风格），依赖全部为已落盘接口（P2.12 §6）。 */
+class SignalTaskTracker : public QObject
+{
+    Q_OBJECT
+public:
+    explicit SignalTaskTracker(AppService *apps, TaskManager *tasks,
+                               ITaskParamSource *src, DataService *data,
+                               QObject *parent = nullptr)
+        : QObject(parent)
+        , m_apps(apps)
+        , m_tasks(tasks)
+        , m_src(src)
+        , m_data(data)
+    {
+        Q_ASSERT(m_apps);
+        Q_ASSERT(m_tasks);
+        Q_ASSERT(m_src);
+        Q_ASSERT(m_data);
+
+        connect(m_apps, &AppService::hitReceived,
+                this, &SignalTaskTracker::onHitReceived);
+        connect(m_apps, &AppService::sessionChanged,
+                this, &SignalTaskTracker::onSessionChanged);
+        connect(m_tasks, &TaskManager::taskDone,
+                this, &SignalTaskTracker::onTaskDone);
+        connect(m_tasks, &TaskManager::taskFailed,
+                this, &SignalTaskTracker::onTaskFailed);
+    }
+
+private slots:
+    void onHitReceived(const HitSummary &hit)
+    {
+        if (!m_policy.valid) {
+            return;
+        }
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+
+        // —— CR 探测命中：tracker 不消费（对齐 New）——
+        // 探测结果只落原始记录（SessionRecordBridge 降格处理），并被升级计数
+        // （utils:410）/参数确认（:843）/param 池（:804）三处排除。
+        if (hit.isCrProbe) {
+            return;
+        }
+
+        // —— 第一阈值：扫描命中计数（phase=1，kind=1/2 都计入，P2.12 §3）——
+        if (hit.phase == 1) {
+            if (!m_policy.autoDetect || m_policy.adCount == 0) {
+                return;   // 阈值关闭（未勾选或次数<=0）不触发
+            }
+            const quint64 skey = scanSignalKey(hit.freqHz, hit.sf);
+            SlidingWindowCounter &w = windowFor(m_scanWindows, skey,
+                                                m_policy.adTimeMin * 60);
+            w.add(now, 1);
+            if (w.count(now) < m_policy.adCount) {
+                return;
+            }
+            if (m_signals.contains(skey)) {
+                return;   // 该信号已在升级链路中：去重（cf. New onScanFurtherMon:888）
+            }
+            SignalEntry e;
+            e.freqHz = hit.freqHz;
+            e.bw = hit.bw;      // 触发命中快照：派发组装 req.bw 用（非身份）
+            e.sf = hit.sf;
+            const qint64 probeId = dispatchProbe(e);
+            if (probeId == 0) {
+                return;   // 无弹性芯片：留在计数态，后续命中重试（资源模型后置 §5.5）
+            }
+            e.phase = SignalPhase::ProbeDispatched;
+            e.probeTaskId = probeId;
+            m_signals.insert(skey, e);
+            m_taskOwner.insert(probeId, skey);
+            return;
+        }
+
+        // —— 第二阈值：确认命中计数（phase=2 且 kind=1；探测已被上面的分支拦截，
+        //    等效 New addMonitorData 的 CR_PROBE 排除 + RX_DONE 要求，utils:410-411）——
+        if (hit.phase == 2 && hit.kind == 1) {
+            if (!m_policy.autoGuard || m_policy.acDetectCount == 0) {
+                return;
+            }
+            const MonitorParamKey mkey = monitorParamKeyOf(hit);
+            SlidingWindowCounter &w = windowFor(m_confirmWindows, mkey,
+                                                m_policy.acTimeMin * 60);
+            w.add(now, 1);
+            if (w.count(now) < m_policy.acDetectCount) {
+                return;
+            }
+            if (m_guards.contains(mkey)) {
+                return;   // 同 monitor_param 已派控守：去重（cf. New contains TaskCreated 拒绝）
+            }
+            GuardContext ctx;
+            ctx.taskId = dispatchGuard(hit, &ctx.req);
+            if (ctx.taskId == 0) {
+                return;   // 无弹性芯片：留在计数态，后续确认命中重试
+            }
+            m_guards.insert(mkey, ctx);
+            return;
+        }
+    }
+
+    void onSessionChanged(qint64 sessionId, bool active)
+    {
+        Q_UNUSED(sessionId);
+        clearAll();                       // 开场清账 + 停止会话清空计数/去重表（P2.10 §5.4）
+        if (active) {
+            loadPolicy();
+        }
+    }
+
+    void onTaskDone(qint64 taskId, DeviceId deviceId, quint8 chip, quint32 hits)
+    {
+        Q_UNUSED(deviceId);
+        Q_UNUSED(chip);
+        Q_UNUSED(hits);
+        // 重建放到下一事件循环（Queued）：stopSession 的 taskDone 是同步到达的，
+        // 排队后 sessionChanged(false) → clearAll 先执行，重建自动作废——
+        // 防"停会话又被重派开新任务"的泄漏。
+        QMetaObject::invokeMethod(this, [this, taskId]() { rebuildAfterDone(taskId); },
+                                  Qt::QueuedConnection);
+    }
+
+    void onTaskFailed(qint64 taskId, DeviceId deviceId, quint8 chip, int errorCode)
+    {
+        Q_UNUSED(deviceId);
+        Q_UNUSED(chip);
+        Q_UNUSED(errorCode);
+        // 控守异常/停止：移除去重条目，不自动拉起（对齐 New onMonitorFurtherGuard:931
+        // TaskShutdown/TaskCreateDown 直接 return）。
+        for (auto it = m_guards.begin(); it != m_guards.end(); ++it) {
+            if (it.value().taskId == taskId) {
+                m_guards.erase(it);
+                break;
+            }
+        }
+        onTaskFinished(taskId, false);
+    }
+
+private:
+    /* 单信号升级状态机（对齐 New 后简化）：ScanCounting → ProbeDispatched →
+     * FormalRunning（收尾即重建下一轮）；控守由 m_guards 去重表承载
+     * （GuardRunning 语义）。P2.12 原拍板的 WaitFormalConfirm/lockedCr 已删——
+     * New 不锁 CR（见上方类注释）。 */
+    enum class SignalPhase {
+        ScanCounting = 0,     // 计数中（等第一阈值）
+        ProbeDispatched,      // CR 探测任务已派发
+        FormalRunning         // 正式重点扫描运行中（确认数据进入第二阈值计数）
+    };
+
+    struct SignalEntry {
+        quint32 freqHz = 0;
+        quint8 bw = 0;              // 触发命中快照（派发组装 req.bw 用；非身份）
+        quint8 sf = 0;
+        SignalPhase phase = SignalPhase::ScanCounting;
+        qint64 probeTaskId = 0;
+        qint64 formalTaskId = 0;
+    };
+
+    struct GuardContext {           // 控守去重条目：已组装的固定参数（重派时重取弹性芯片）
+        qint64 taskId = 0;
+        RxTaskRequest req;
+    };
+
+    // 会话级阈值快照（开场装载，停止即失效）
+    struct UpgradePolicy {
+        bool valid = false;
+        qint64 templateId = -1;
+        TemplateType sessionType = TemplateType::Unknown;
+        quint16 syncWord = 0x3444;
+        bool autoDetect = false;          // 第一阈值（仅 Scan 会话）
+        quint32 adTimeMin = 0;
+        quint32 adCount = 0;
+        bool autoGuard = false;           // 第二阈值
+        quint32 acTimeMin = 0;
+        quint32 acDetectCount = 0;
+        quint32 acCount = 0;              // 控守执行次数（非阈值）
+    };
+
+    AppService *m_apps = nullptr;      // 使用，不拥有：命中/会话信号、在线全集
+    TaskManager *m_tasks = nullptr;    // 使用，不拥有：submitMonitorScan/submitGuard/elasticChips
+    ITaskParamSource *m_src = nullptr; // 使用，不拥有：crProbePlan/monitorScanPlan/guardBase
+    DataService *m_data = nullptr;     // 使用，不拥有：阈值 profile + syncWord
+
+    UpgradePolicy m_policy;
+    QHash<quint64, SignalEntry> m_signals;                         // 第一阈值去重 (freq,sf)
+    QHash<quint64, SlidingWindowCounter> m_scanWindows;            // 第一阈值窗口（同键）
+    QHash<MonitorParamKey, SlidingWindowCounter> m_confirmWindows; // 第二阈值窗口（monitor_param）
+    QHash<MonitorParamKey, GuardContext> m_guards;                 // 第二阈值去重 + 重派上下文
+    QHash<qint64, quint64> m_taskOwner;                            // 探测/正式任务 taskId → 信号键
+
+    MonitorParamKey monitorParamKeyOf(const HitSummary &hit) const
+    {
+        MonitorParamKey k;
+        k.freqHz = hit.freqHz;
+        k.syncWord = m_policy.syncWord;
+        k.pktLen = hit.dataLen;
+        k.bw = hit.bw;
+        k.sf = hit.sf;
+        k.cr = hit.cr;
+        k.crc = hit.crc;
+        k.iq = hit.iq;
+        k.header = hit.header;
+        return k;
+    }
+
+    QList<ChipRef> elasticChips() const
+    {
+        return m_tasks->elasticChips(m_apps->allOnlineChips());
+    }
+
+    // 第一派：CR 探测（isCrProbe=true，CR1..CR4 各试一次，P2.12 §2 已落盘链路）
+    qint64 dispatchProbe(const SignalEntry &e)
+    {
+        const QList<ChipRef> candidates = elasticChips();
+        if (candidates.isEmpty()) {
+            return 0;
+        }
+        HitSummary h;
+        h.kind = 2;                        // 探测按"参数未知"口径（探测表自带 4 步）
+        h.freqHz = e.freqHz;
+        h.bw = e.bw;
+        h.sf = e.sf;
+        const MonitorScanPlan plan = m_src->crProbePlan(m_policy.templateId, h);
+        RxTaskRequest req = m_src->monitorScanBase(m_policy.templateId);
+        req.freqHz = e.freqHz;
+        req.sf = e.sf;
+        req.bw = e.bw;
+        RxLaunch launch;
+        launch.req = req;
+        launch.candidates = candidates;
+        return m_tasks->submitMonitorScan(launch, plan);
+    }
+
+    // 第二派：正式重点扫描 —— 对齐 New（APQLoraScheduler.cpp:3871）：
+    // 遍历矩阵只由模板 pollParam 决定（CR×IQ×CRC×size 全量），探测结果不收缩遍历。
+    qint64 dispatchFormal(const SignalEntry &e)
+    {
+        const QList<ChipRef> candidates = elasticChips();
+        if (candidates.isEmpty()) {
+            return 0;
+        }
+        HitSummary h;
+        h.kind = 2;                        // 全量展开（不锁 CR，2026-12-21 修订）
+        h.freqHz = e.freqHz;
+        h.bw = e.bw;
+        h.sf = e.sf;
+        const MonitorScanPlan plan = m_src->monitorScanPlan(m_policy.templateId, h);
+        RxTaskRequest req = m_src->monitorScanBase(m_policy.templateId);
+        req.freqHz = e.freqHz;
+        req.sf = e.sf;
+        req.bw = e.bw;
+        RxLaunch launch;
+        launch.req = req;
+        launch.candidates = candidates;
+        return m_tasks->submitMonitorScan(launch, plan);
+    }
+
+    // 第三派：控守（无 CR 探测：guardBase 基底 crMask=0x0F，任务内自遍历 CR，P2.12 §2）
+    // 组装结果经 outReq 带出，写入 GuardContext 供收尾重派复用。
+    qint64 dispatchGuard(const HitSummary &hit, RxTaskRequest *outReq)
+    {
+        const QList<ChipRef> candidates = elasticChips();
+        if (candidates.isEmpty()) {
+            return 0;
+        }
+        RxTaskRequest req = m_src->guardBase(m_policy.templateId);
+        req = applyHit(req, hit);          // freq/sf/bw/cr/ldro/crc/header/iq/pktLen 覆盖
+        req.execTimes = static_cast<quint16>(m_policy.acCount);   // acCount 透传（0=常驻）
+        if (outReq) {
+            *outReq = req;
+        }
+        RxLaunch launch;
+        launch.req = req;
+        launch.candidates = candidates;
+        return m_tasks->submitGuard(launch);
+    }
+
+    void onTaskFinished(qint64 taskId, bool ok)
+    {
+        const auto it = m_taskOwner.constFind(taskId);
+        if (it == m_taskOwner.constEnd()) {
+            return;   // 非升级链派生的任务（开局任务等）——忽略
+        }
+        const quint64 skey = it.value();
+        const auto sit = m_signals.find(skey);
+        if (sit == m_signals.end()) {
+            m_taskOwner.erase(it);
+            return;
+        }
+        SignalEntry &e = sit.value();
+
+        // —— 探测任务收尾：无论命中与否都派正式（对齐 New：探测是 MonitorScan 的
+        //    beforeSubMission，跑完接正式遍历；APQLoraManager.cpp:833 一轮建一轮）——
+        if (e.probeTaskId != 0 && e.probeTaskId == taskId) {
+            m_taskOwner.erase(it);
+            e.probeTaskId = 0;
+            if (!ok) {
+                m_signals.erase(sit);      // 探测失败/超时 → 回退 ScanCounting（出口①）
+                return;
+            }
+            const qint64 formalId = dispatchFormal(e);
+            if (formalId == 0) {
+                m_signals.erase(sit);      // 无弹性芯片 → 回退（出口②，后续命中重触发）
+                return;
+            }
+            e.phase = SignalPhase::FormalRunning;
+            e.formalTaskId = formalId;
+            m_taskOwner.insert(formalId, skey);
+            return;
+        }
+
+        // —— 正式重点扫描收尾 → 立即重建下一轮（对齐 New APQLoraManager.cpp:831-833，
+        //    不回退、不等下一次扫描命中）——
+        if (e.formalTaskId != 0 && e.formalTaskId == taskId) {
+            m_taskOwner.erase(it);
+            e.formalTaskId = 0;
+            if (!ok) {
+                m_signals.erase(sit);      // 失败 → 回退 ScanCounting（出口③）
+                return;
+            }
+            const qint64 nextId = dispatchFormal(e);
+            if (nextId == 0) {
+                m_signals.erase(sit);      // 无弹性芯片 → 回退（出口④）
+                return;
+            }
+            e.formalTaskId = nextId;
+            m_taskOwner.insert(nextId, skey);
+            return;
+        }
+    }
+
+    void rebuildAfterDone(qint64 taskId)
+    {
+        // —— 控守收尾 → 重建重派（对齐 New APQLoraManager.cpp:849-850，持续控守）——
+        for (auto it = m_guards.begin(); it != m_guards.end(); ++it) {
+            if (it.value().taskId == taskId) {
+                RxLaunch launch;
+                launch.req = it.value().req;
+                launch.candidates = elasticChips();
+                const qint64 newId = m_tasks->submitGuard(launch);
+                if (newId != 0) {
+                    it.value().taskId = newId;
+                }   // 无弹性芯片：保留条目，等下一次确认命中重触发
+                return;
+            }
+        }
+        // 其余（探测/正式任务）走统一收尾
+        onTaskFinished(taskId, true);
+    }
+
+    void loadPolicy()
+    {
+        m_policy = UpgradePolicy{};
+        const qint64 tplId = m_apps->currentTemplateId();
+        if (tplId <= 0) {
+            return;
+        }
+        m_policy.templateId = tplId;
+        m_policy.sessionType = m_apps->currentTemplateType();
+        TemplateInfo info;
+        if (m_data->loadTemplate(tplId, info)) {
+            m_policy.syncWord = info.syncWord;
+        }
+        if (m_policy.sessionType == TemplateType::Scan) {
+            const TemplateScanProfile prof = m_data->loadScanProfile(tplId);
+            m_policy.autoDetect = prof.isAutoDetect;
+            m_policy.adTimeMin = prof.adTimeMin;
+            m_policy.adCount = prof.adCount;
+            m_policy.autoGuard = prof.isAutoGuard;
+            m_policy.acTimeMin = prof.acTimeMin;
+            m_policy.acDetectCount = prof.acDetectCount;
+            m_policy.acCount = prof.acCount;
+        } else if (m_policy.sessionType == TemplateType::Primary) {
+            const TemplateMonitorProfile prof = m_data->loadMonitorProfile(tplId);
+            m_policy.autoGuard = prof.isAutoGuard;
+            m_policy.acTimeMin = prof.acTimeMin;
+            m_policy.acDetectCount = prof.acDetectCount;
+            m_policy.acCount = prof.acCount;
+        }
+        m_policy.valid = (m_policy.sessionType == TemplateType::Scan
+                          || m_policy.sessionType == TemplateType::Primary);
+    }
+
+    void clearAll()
+    {
+        m_signals.clear();
+        m_scanWindows.clear();
+        m_confirmWindows.clear();
+        m_guards.clear();
+        m_taskOwner.clear();
+    }
+
+    template <typename K>
+    SlidingWindowCounter &windowFor(QHash<K, SlidingWindowCounter> &hash,
+                                    const K &key, quint32 windowSec) const
+    {
+        SlidingWindowCounter &w = hash[key];
+        if (w.windowSec() != windowSec) {
+            w.setWindowSec(windowSec);
+        }
+        return w;
+    }
+};
+
+#endif // SIGNALTASKTRACKER_H
