@@ -90,19 +90,27 @@ public:
     }
 
     // 场景 2：重点扫描条目中 cr 位图含多个 CR → MonitorScanTask（任务内逐个 CR 遍历确认）。
-    QList<RxLaunch> monitorScanLaunches(qint64 templateId) override
+    QList<MonitorScanLaunch> monitorScanLaunches(qint64 templateId) override
     {
-        QList<RxLaunch> out;
+        QList<MonitorScanLaunch> out;
         if (!m_ts)
             return out;
         const quint16 sw = templateSyncWord(templateId);
         for (const TemplateMonitorItem &it : m_ts->loadMonitorItems(templateId, false)) {
             if (bitCount(it.crMask) <= 1)
                 continue;   // 单一 CR 的条目走 monitorLaunches（固定参数监测）
-            const QList<RxLaunch> launches = itemToLaunches(it, sw);
-            for (const RxLaunch &l : launches) {
-                out.append(l);
-            }
+            // CAD-only（cr 位图多位，RX 未确认）：未知参数（CR/数据长度/IQ翻转/CRC开关）
+            // 按模板 pollParam 四维矩阵全遍历——复用 monitorScanPlan(kind=2) 展开规则，
+            // 与升级链（扫描命中→重点扫描）遍历规则完全一致。
+            HitSummary hit;                 // kind=2：CAD 检出但 RX 超时 → 位图全展开
+            hit.kind   = 2;
+            hit.freqHz = it.freqHz;
+            hit.sf     = it.sf;
+            hit.bw     = it.bw;
+            MonitorScanLaunch item;
+            item.launch = itemToLaunch(it, sw);          // 身份参数 freq/sf/bw/ldro 取条目
+            item.plan   = monitorScanPlan(templateId, hit);  // 组合表：CR×IQ×CRC×size 笛卡尔积
+            out.append(item);
         }
         return out;
     }

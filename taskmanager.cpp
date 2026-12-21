@@ -284,7 +284,7 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
 }
 
 bool TaskManager::startTemplate(const TaskTemplate &tpl,
-                                const QList<RxLaunch> &scanItems,
+                                const QList<MonitorScanLaunch> &scanItems,
                                 const QList<RxLaunch> &monitorItems)
 {
     if (m_session.active) {
@@ -295,8 +295,8 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
     }
     const int total = scanItems.size() + monitorItems.size();
     Q_UNUSED(total);
-    for (const RxLaunch &launch : scanItems) {
-        if (launch.candidates.isEmpty()) {
+    for (const MonitorScanLaunch &item : scanItems) {
+        if (item.launch.candidates.isEmpty()) {
             return false;
         }
     }
@@ -309,10 +309,10 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
     beginSession(tpl);
 
     // 条目按 cr 位图分流（模板表 cr 列）：
-    //   scanItems    → MonitorScanTask（cr 位图多位，任务内逐 CR 遍历确认）
+    //   scanItems    → MonitorScanTask（CAD-only，launch 身份参数 + pollParam 组合表逐组合确认）
     //   monitorItems → MonitorTask（cr 位图单位，参数完整固定监测）
-    for (const RxLaunch &launch : scanItems) {
-        const qint64 id = addTask(std::make_unique<MonitorScanTask>(launch));
+    for (const MonitorScanLaunch &item : scanItems) {
+        const qint64 id = addTask(std::make_unique<MonitorScanTask>(item.launch, item.plan));
         emit taskQueued(id, static_cast<int>(TaskType::MonitorScan));
         m_dispatcher->enqueue(id);
     }

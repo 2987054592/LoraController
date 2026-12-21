@@ -375,18 +375,18 @@ bool AppService::startTemplate(ITaskParamSource *src, qint64 templateId,
         return true;
     }
     case TemplateType::Primary: {
-        // 重点扫描条目按 cr 位图分流：多位 → MonitorScanTask（遍历），单位 → MonitorTask（固定）
-        QList<RxLaunch> scanItems = src->monitorScanLaunches(templateId);
+        // 重点扫描条目按 cr 位图分流：多位 → MonitorScanTask（CAD-only，pollParam 组合表遍历），单位 → MonitorTask（固定）
+        QList<MonitorScanLaunch> scanItems = src->monitorScanLaunches(templateId);
         QList<RxLaunch> monitorItems = src->monitorLaunches(templateId);
         if (scanItems.isEmpty() && monitorItems.isEmpty()) {
             return fail(QStringLiteral("模板没有启用的重点扫描/监测条目"));
         }
         QList<ChipRef> all;
-        for (RxLaunch &l : scanItems) {
-            if (l.candidates.isEmpty()) {
-                l.candidates = candidates;
+        for (MonitorScanLaunch &item : scanItems) {
+            if (item.launch.candidates.isEmpty()) {
+                item.launch.candidates = candidates;
             }
-            all.append(l.candidates);
+            all.append(item.launch.candidates);
         }
         for (RxLaunch &l : monitorItems) {
             if (l.candidates.isEmpty()) {

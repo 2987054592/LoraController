@@ -48,8 +48,8 @@ class MonitorScanTask : public AbstractTask
 public:
     static constexpr int kStepTimeoutMs = 10000;   // 异常兜底窗口，不计正常组合耗时
 
-    // 开局路径：条目表即参数（crMask 多位 → CR 遍历；iq/crc/pktLen/header 取条目值）。
-    // 与升级路径（pollParam 组合表）区分——开局不查 pollParam，保持现有行为。
+    // 兜底构造：无组合表时由 buildLaunchPlan 按条目 crMask 展开 CR 序列。
+    // 开局 CAD-only 已改走双参构造（参数源 monitorScanLaunches 注入 pollParam 组合表）。
     explicit MonitorScanTask(const RxLaunch &launch)
         : MonitorScanTask(launch, buildLaunchPlan(launch)) {}
 
@@ -109,7 +109,7 @@ public:
     const RxTaskRequest &request() const { return m_req; }
 
 private:
-    // 开局路径组合表：crMask → 待试 CR 序列（空时兜底 4 个防脏数据）；
+    // 兜底组合表：crMask → 待试 CR 序列（空时兜底 4 个防脏数据）；
     // iq/crc/pktLen/header/syncWord/execTimes 均为条目单值，不遍历。
     static MonitorScanPlan buildLaunchPlan(const RxLaunch &launch)
     {

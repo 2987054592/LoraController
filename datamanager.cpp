@@ -143,8 +143,9 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_record ("
 //   exec_times              全表遍历轮数（默认 1）
 //   is_auto_detect / ad_time / ad_count        阀门①：ad_time 分钟内累计命中 ≥ ad_count 次 → 升级重点扫描
 //   is_auto_guard / ac_time / ac_detect_count / ac_count
-//                                              阀门②：ac_time 分钟内累计命中 ≥ ac_detect_count 次
-//                                                      → 跳过重点扫描直达控守；ac_count = 控守后采集次数
+//                                              阀门②：扫描升级出的重点扫描（MonitorScan）确认数据，
+//                                              ac_time 分钟内按测点计数 ≥ ac_detect_count 次 → 起控守；
+//                                              走“扫描→重点扫描→控守”间接链路；ac_count = 下发固件执行次数
 QStringLiteral("CREATE TABLE IF NOT EXISTS template_scan_profile ("
                "template_id INTEGER PRIMARY KEY,"
                "is_coverage_assoc INTEGER NOT NULL DEFAULT 1,"
@@ -266,7 +267,7 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_guard_profile ("
                "exec_times INTEGER NOT NULL DEFAULT 0)"),
 
 // ---- template_guard：控守条目（N 行/模板）----
-// 一行 = 一个控守目标（完整固定参数，不遍历）；也是"扫描/重点直达控守"时的基底参数。
+// 一行 = 一个控守目标（完整固定参数，不遍历）；也是"确认升级→控守（重点扫描/重点监测确认数据达标后派生）"时的基底参数。
 //   id / template_id        自增主键 / 所属模板
 //   is_enable               条目级启用开关
 //   freq_hz / sf / bw       固定 RX 参数

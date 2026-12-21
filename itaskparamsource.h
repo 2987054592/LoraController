@@ -35,7 +35,9 @@ inline RxTaskRequest applyHit(RxTaskRequest base, const HitSummary &hit) {
 //
 // 场景（Launch 的 candidates 由调用方回填——来源只给参数，目标由调用方给）：
 //  1. 扫描开局     scanLaunches(templateId)            is_enable=1 的扫描条目 → N 个 ScanLaunch
-//  2. 检测开局     monitorScanLaunches(templateId)     cr 位图多位的条目 → N 个 MonitorScanTask（遍历确认）
+//  2. 检测开局     monitorScanLaunches(templateId)     cr 位图多位的条目 → N 组（Launch + pollParam 组合表）
+//     每组 = 一条 CAD-only 条目：身份参数（freq/sf/bw/ldro）取条目，未知参数（CR/IQ/CRC/数据长度）
+//     按模板 pollParam 四维矩阵全遍历（MonitorScanTask 逐组合下发确认）。
 //     （monitorLaunches(templateId)                  cr 位图单位条目 → N 个 MonitorTask 固定参数）
 //  3. 控守开局     guardLaunches(templateId)           is_enable=1 条目 → N 个 GuardTask（crMask 多位时任务内逐 CR 遍历）
 //  4. 扫描→检测升级 monitorScanBase(templateId)    返回模板级基底（sync_word + 安全默认），不查条目
@@ -58,7 +60,7 @@ public:
     virtual TaskTemplate loadTemplate(qint64 templateId) = 0;
     // 各类任务的参数装载；返回空列表 = 该类无条目可下。
     virtual QList<ScanLaunch> scanLaunches(qint64 templateId) = 0;          // is_enable=1 条目
-    virtual QList<RxLaunch>   monitorScanLaunches(qint64 templateId) = 0;   // cr 位图多位（遍历确认）
+    virtual QList<MonitorScanLaunch> monitorScanLaunches(qint64 templateId) = 0;   // cr 位图多位（CAD-only，pollParam 组合表遍历）
     virtual QList<RxLaunch>   monitorLaunches(qint64 templateId) = 0;       // cr 位图单位（固定参数）
     virtual QList<RxLaunch>   guardLaunches(qint64 templateId) = 0;         // is_enable=1 条目（固定参数）
     virtual QList<TxLaunch>   txLaunches(qint64 templateId) = 0;            // 发射（扩展）

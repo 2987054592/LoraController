@@ -312,6 +312,12 @@ struct MonitorScanPlan {
     bool isCrProbe = false;         // CR 探测子任务：CR1..CR4 各试一次，命中不参与参数/升级
     bool isEmpty() const { return steps.isEmpty(); }
 };
+// 开局 CAD-only 下发单元：请求（身份参数 freq/sf/bw/ldro 取条目）+ pollParam 组合表。
+// 组合字段（cr/iq/crc/pktLen）由 plan.steps 逐步覆盖，send 时以 plan 为准。
+struct MonitorScanLaunch {
+    RxLaunch launch;
+    MonitorScanPlan plan;
+};
 struct TxLaunch {
     TxRequest req;
     QList<ChipRef> candidates;

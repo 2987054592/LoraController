@@ -50,10 +50,10 @@ public:
     // 升级任务（扫描→检测等）不从这里传，由运行时按命中频点派生。
     bool startTemplate(const TaskTemplate &tpl, const QList<ScanLaunch> &launches);
     bool startTemplate(const TaskTemplate &tpl, const QList<RxLaunch> &launches);   // DMRx → GuardTask
-    // Primary 条目化混合下发：scanItems（cr 位图多位）→ MonitorScanTask，
+    // Primary 条目化混合下发：scanItems（cr 位图多位 → launch + pollParam 组合表）→ MonitorScanTask，
     // monitorItems（cr 位图单位）→ MonitorTask，一个会话内两类并存。
     bool startTemplate(const TaskTemplate &tpl,
-                       const QList<RxLaunch> &scanItems,
+                       const QList<MonitorScanLaunch> &scanItems,
                        const QList<RxLaunch> &monitorItems);
     void stopSession();
 

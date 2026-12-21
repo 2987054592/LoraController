@@ -32,11 +32,11 @@ struct TemplateScanProfile {
     bool    isAutoDetect = false;
     quint32 adTimeMin = 0;          // 时间窗（分钟）
     quint32 adCount = 0;            // 次数阈值
-    // 阀门②：扫描 → 控守（直达，跳过重点扫描）
+    // 阀门②：扫描升级出的重点扫描（MonitorScan）确认数据 → 控守（间接链路）
     bool    isAutoGuard = false;
     quint32 acTimeMin = 0;
     quint32 acDetectCount = 0;
-    quint32 acCount = 0;            // 到达控守后的采集次数
+    quint32 acCount = 0;            // 下发固件执行次数（到达控守后的采集次数）
 };
 
 // 扫描参数（template_scan_channel）：一行 = 一颗芯片（UI 的"通道"页签）。
