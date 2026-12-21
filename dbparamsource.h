@@ -44,6 +44,7 @@ public:
             ScanLaunch launch;
             launch.req.freqStartHz = it.freqStartHz;
             launch.req.freqStopHz  = it.freqStopHz;
+            launch.minCadScanChannels = prof.minCadScanChannels > 0 ? prof.minCadScanChannels : 1;
             launch.req.execTimes   = prof.execTimes > 0 ? prof.execTimes : 1;
             launch.req.freqStepHz  = 100000;
             bool stepTaken = false;

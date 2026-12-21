@@ -143,6 +143,8 @@ void TaskManager::endSessionIfIdle()
 void TaskManager::endSession(int status)
 {
     m_garrison.leave();   // 会话结束，恢复芯片的重点任务资格（决策点 2/3：自动弹性）
+    m_sessionScanPool.clear();   // 会话级候选池快照随驻守清账
+    m_sessionMinCad = 1;
 
     m_session.active = false;
     m_session.endedMs = nowMs();
@@ -239,10 +241,32 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
 
     beginSession(tpl);   // 显式开场并按模板透传建任务，模板不持有数据
 
+    // 通道资源模型（P2.10 §5.5）：从扫描候选集中精选 minCadScanChannels 颗核心驻守
+    // （只跑扫描禁重点，保证扫描覆盖），其余候选保持弹性供升级链派发重点任务。
+    // 候选池 = 全部启用扫描条目的芯片并集；minCad 取各 launch 携带值（参数源已从
+    // template_scan_profile 填充；手工构造的 launch 默认 1）。
+    {
+        QList<ChipRef> pool;
+        quint8 minCad = 0;
+        for (const ScanLaunch &launch : launches) {
+            if (launch.minCadScanChannels > minCad) {
+                minCad = launch.minCadScanChannels;
+            }
+            for (const ChipRef &ref : launch.candidates) {
+                if (!pool.contains(ref)) {
+                    pool.append(ref);
+                }
+            }
+        }
+        m_garrison.selectCore(pool, minCad > 0 ? minCad : 1);
+        // 快照会话候选池：设备离线 replan 需在此池上剔除离线设备后重排
+        m_sessionScanPool = pool;
+        m_sessionMinCad   = minCad > 0 ? minCad : 1;
+    }
+
     for (const ScanLaunch &launch : launches) {
         const qint64 id = addTask(std::make_unique<ScanTask>(launch));
         emit taskQueued(id, static_cast<int>(TaskType::Scan));
-        m_garrison.enter(launch.candidates);   // 扫描候选集 = 驻守（决策点 1：自动推导）
         m_dispatcher->enqueue(id);
     }
 
@@ -483,6 +507,20 @@ void TaskManager::onDeviceRemoved(DeviceId deviceId)
     }
     for (qint64 taskId : runningIds) {
         finishTask(taskId, TaskState::Aborted, TaskErrDeviceRemoved, 0);
+    }
+
+    // 通道资源动态 replan（遗留 #18 精简落地）：会话中设备离线时重排核心驻守。
+    // 先区分：离线设备是否承载核心驻守芯片 —— deviceHasCore 为真才重排，
+    // 普通弹性芯片离线不动驻守方案（稳定化在 selectCore 内兜底，含横跳抑制）。
+    if (m_session.active && m_garrison.deviceHasCore(deviceId)) {
+        QList<ChipRef> pool;
+        for (const ChipRef &ref : m_sessionScanPool) {
+            if (ref.deviceId != deviceId) {
+                pool.append(ref);
+            }
+        }
+        m_garrison.selectCore(pool, m_sessionMinCad);
+        m_sessionScanPool = pool;   // 剔后的池成为新快照
     }
 }
 

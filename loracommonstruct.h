@@ -290,6 +290,7 @@ struct TxRequest {
 struct ScanLaunch {
     ScanRequest req;
     QList<ChipRef> candidates;
+    quint8  minCadScanChannels = 1;   // 最少核心驻守芯片数（会话级，取自 template_scan_profile）
 };
 struct RxLaunch {            // 重点监测/控守共用；具体类型由模板 type 决定
     RxTaskRequest req;

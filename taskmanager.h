@@ -123,6 +123,10 @@ private:
     QHash<quint64, qint64> m_running;   // chipKey -> taskId
     QList<ChipTaskPolicy> m_chipPolicies;   // 芯片禁止任务策略（整体）
     GarrisonManager m_garrison;             // 驻守芯片（扫描会话占用，禁重点任务）
+    // 会话级扫描候选池快照：startTemplate(Scan) 聚合时保存，供设备离线动态 replan
+    // 复用（onDeviceRemoved 剔设备后 selectCore 重排）；会话结束随 leave 一起清账。
+    QList<ChipRef> m_sessionScanPool;
+    quint8 m_sessionMinCad = 1;
     QTimer *m_timeoutTimer = nullptr;
     qint64 m_nextTaskId = 1;
     qint64 m_nextSessionId = 0;
