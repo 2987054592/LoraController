@@ -329,7 +329,10 @@ private:
         quint8 sf = 0;
         SignalPhase phase = SignalPhase::ScanCounting;
         qint64 probeTaskId = 0;
-        qint64 formalTaskId = 0;
+        // A 方案（P2.10 差异#1 / §14.3-A，多芯片分摊）：正式重点扫描一轮拆成
+        // 多个子任务，组记账只留"剩余未收尾数"（0=本轮已结束）；
+        // 子任务 taskId 全部进 m_taskOwner（taskId → skey）。探测仍单任务。
+        int formalPending = 0;
     };
 
     struct GuardContext {           // 控守去重条目：已组装的固定参数（重派时重取弹性芯片）
@@ -413,31 +416,76 @@ private:
 
     // 第二派：正式重点扫描 —— 对齐 New（APQLoraScheduler.cpp:3871）：
     // 遍历矩阵只由模板 pollParam 决定（CR×IQ×CRC×size 全量），探测结果不收缩遍历。
-    qint64 dispatchFormal(const SignalEntry &e)
+    // A 方案（P2.10 差异#1 / §14.3-A，多芯片分摊）：全矩阵按 steps 均分成
+    // K=min(弹性芯片数, 组合数) 段，各段同 launch 身份提交独立子任务；
+    // dispatcher 的 firstFreeChip+busyChips 自动把它们分到不同空闲芯片
+    // （调度器零改动）。失败语义（保守）：组内任一子任务失败 → 整组回退
+    // ScanCounting，其余兄弟收尾时 m_signals 已无此键自动作废（见 onTaskFinished）。
+    // 探测任务不切片：crProbePlan 仅 4 步，拆无并行收益；K<=1 退化为原单任务行为。
+    QList<qint64> dispatchFormal(const SignalEntry &e)
     {
         const QList<ChipRef> candidates = elasticChips();
         if (candidates.isEmpty()) {
-            return 0;
+            return {};
         }
         HitSummary h;
         h.kind = 2;                        // 全量展开（不锁 CR，2026-12-21 修订）
         h.freqHz = e.freqHz;
         h.bw = e.bw;
         h.sf = e.sf;
-        const MonitorScanPlan plan = m_src->monitorScanPlan(m_policy.templateId, h);
+        const MonitorScanPlan full = m_src->monitorScanPlan(m_policy.templateId, h);
         RxTaskRequest req = m_src->monitorScanBase(m_policy.templateId);
         req.freqHz = e.freqHz;
         req.sf = e.sf;
         req.bw = e.bw;
-        RxLaunch launch;
-        launch.req = req;
-        launch.candidates = candidates;
-        const qint64 taskId = m_tasks->submitMonitorScan(launch, plan);
-        LORA_DBG("[UPGRADE] 派正式重点扫描 freq=" << e.freqHz
+
+        const int total = full.steps.size();
+        if (total <= 0) {
+            return {};                     // 矩阵异常为空：整组失败（正常不会到，兜底）
+        }
+        const int K = qBound(1, candidates.size(), total);   // 切分数（≤ 弹性数 ≤ 组合数）
+
+        QList<qint64> ids;
+        if (K <= 1 || total == 1) {
+            // 单芯片/组合数不足：不拆，保持原单任务行为（退化安全）
+            RxLaunch launch;
+            launch.req = req;
+            launch.candidates = candidates;
+            const qint64 taskId = m_tasks->submitMonitorScan(launch, full);
+            if (taskId != 0) {
+                ids.append(taskId);
+            }
+            LORA_DBG("[UPGRADE] 派正式重点扫描(单任务) freq=" << e.freqHz
+                     << " sf=" << static_cast<int>(e.sf) << " bw=" << static_cast<int>(e.bw)
+                     << " 组合数=" << total
+                     << " 候选=" << loraChipsText(candidates) << " task=" << taskId);
+            return ids;
+        }
+
+        // 多芯片分摊：steps 均分 K 段（余数均匀摊给前几段），逐段 submit；
+        // 每段子任务带同一份 candidates，dispatcher 按忙芯片天然错开。
+        const int base = total / K;
+        int extra = total % K;
+        int offset = 0;
+        for (int i = 0; i < K; ++i) {
+            const int len = base + (extra-- > 0 ? 1 : 0);
+            MonitorScanPlan sub = full;            // 复制：syncWord/header/execTimes 同款
+            sub.steps = full.steps.mid(offset, len);
+            offset += len;
+            RxLaunch launch;
+            launch.req = req;
+            launch.candidates = candidates;
+            const qint64 taskId = m_tasks->submitMonitorScan(launch, sub);
+            if (taskId != 0) {
+                ids.append(taskId);
+            }
+        }
+        LORA_DBG("[UPGRADE] 派正式重点扫描(组) freq=" << e.freqHz
                  << " sf=" << static_cast<int>(e.sf) << " bw=" << static_cast<int>(e.bw)
-                 << " 组合数=" << plan.steps.size()
-                 << " 候选=" << loraChipsText(candidates) << " task=" << taskId);
-        return taskId;
+                 << " 组合总数=" << total << " 切片数=" << K
+                 << " 提交成功=" << ids.size()
+                 << " 候选=" << loraChipsText(candidates));
+        return ids;
     }
 
     // 第三派：控守（无 CR 探测、无 MonitorTask 中转，P2.12 §2）。
@@ -497,33 +545,41 @@ private:
                 m_signals.erase(sit);      // 探测失败/超时 → 回退 ScanCounting（出口①）
                 return;
             }
-            const qint64 formalId = dispatchFormal(e);
-            if (formalId == 0) {
-                m_signals.erase(sit);      // 无弹性芯片 → 回退（出口②，后续命中重触发）
+            const QList<qint64> formals = dispatchFormal(e);
+            if (formals.isEmpty()) {
+                m_signals.erase(sit);      // 无弹性芯片/矩阵异常 → 回退（出口②，后续命中重触发）
                 return;
             }
             e.phase = SignalPhase::FormalRunning;
-            e.formalTaskId = formalId;
-            m_taskOwner.insert(formalId, skey);
+            e.formalPending = formals.size();
+            for (qint64 id : formals) {
+                m_taskOwner.insert(id, skey);
+            }
             return;
         }
 
-        // —— 正式重点扫描收尾 → 立即重建下一轮（对齐 New APQLoraManager.cpp:831-833，
+        // —— 正式重点扫描收尾：组内任一子任务完成先减计数，只有最后一个
+        //    才决定"重建下一轮"或"整组回退"（对齐 New APQLoraManager.cpp:831-833，
         //    不回退、不等下一次扫描命中）——
-        if (e.formalTaskId != 0 && e.formalTaskId == taskId) {
+        if (e.phase == SignalPhase::FormalRunning && e.formalPending > 0) {
             m_taskOwner.erase(it);
-            e.formalTaskId = 0;
             if (!ok) {
-                m_signals.erase(sit);      // 失败 → 回退 ScanCounting（出口③）
+                m_signals.erase(sit);      // 组内任一失败 → 整组回退（出口③）；
+                                           // 其余兄弟收尾时 m_signals 已无此键，自动作废不重建
                 return;
             }
-            const qint64 nextId = dispatchFormal(e);
-            if (nextId == 0) {
+            if (--e.formalPending > 0) {
+                return;                    // 还有子任务在跑：等最后一个收尾
+            }
+            const QList<qint64> nextIds = dispatchFormal(e);
+            if (nextIds.isEmpty()) {
                 m_signals.erase(sit);      // 无弹性芯片 → 回退（出口④）
                 return;
             }
-            e.formalTaskId = nextId;
-            m_taskOwner.insert(nextId, skey);
+            e.formalPending = nextIds.size();
+            for (qint64 id : nextIds) {
+                m_taskOwner.insert(id, skey);
+            }
             return;
         }
     }

@@ -275,20 +275,18 @@ void TemplateMonitorHistoryWidget::addToTemplate(int row)
         return;
     }
 
-    // 只有 RX 确认过（kind=1，参数实测齐全）的行才能添加；仅 CAD 检出（kind=2）
-    // 的参数未知，不允许写进"已添加"
-    if (!record->rx_confirmed) {
-        QMessageBox::warning(this, QStringLiteral("无法添加"),
-                             QStringLiteral("该记录只有 CAD 检出，解调参数未确认，不能添加到已添加。"));
-        return;
-    }
-    if (record->cr < 1 || record->cr > 4) {
-        QMessageBox::warning(this, QStringLiteral("无法添加"),
-                             QStringLiteral("该记录的 CR 参数不完整，不能添加到已添加。"));
-        return;
-    }
+    // 分流前提：RX 确认（kind=1）过才有实测解调参数；仅 CAD 检出（kind=2）参数
+    // 未知，重点监测按"待遍历条目"添加（historyType=0 + crMask=0x0F），模板启动
+    // 即建 MonitorScanTask 按 pollParam 组合表四维遍历确认——与升级链口径一致。
+    const bool paramsKnown = record->rx_confirmed && record->cr >= 1 && record->cr <= 4;
 
     if (m_target == HistoryTarget::Guard) {
+        // 控守条目：参数必须唯一且固定（单 CR / 单长度），CAD 检出参数未知不能定点守
+        if (!paramsKnown) {
+            QMessageBox::warning(this, QStringLiteral("无法添加"),
+                                 QStringLiteral("该记录没有 RX 确认，解调参数未知，不能添加到控守。"));
+            return;
+        }
         // 控守条目：参数唯一且固定（单 CR / 单长度），不能写范围
         TemplateGuardItem item;
         item.templateId = m_templateId;
@@ -316,25 +314,41 @@ void TemplateMonitorHistoryWidget::addToTemplate(int row)
         return;
     }
 
-    // 重点监测条目：参数已确认（命中帧实测）→ 固定监测，只试命中的那一个 CR
+    // 重点监测条目：freq/bw/sf 为分组键（CAD 检出也带），其余参数按是否确认过分流。
+    // RX 确认过 → 固定监测，只试命中的那一个 CR；仅 CAD 检出 → 参数未知，
+    // 按"待遍历条目"添加（historyType=0 + crMask=0x0F），模板启动建 MonitorScanTask 确认。
     TemplateMonitorItem item;
     item.templateId = m_templateId;
     item.isEnable = true;
     item.freqHz = record->freq_hz;
     item.bw = record->bw;
     item.sf = record->sf;
-    // 历史来源：0=扫描导入 1=重点导入 2=控守导入 3=扫描命中导入
-    item.historyType = (record->dataType == 0) ? 3
-                     : (record->dataType == 2 ? 2 : 1);
     item.historyId = record->id;
-    item.crMask = quint8(1u << (record->cr - 1));
-    // 命中帧没带长度时同样按未知落 0/0（不要拿 255 当哨兵，否则与真实 255 分不开）
-    item.size = record->size;
-    item.sizeMax = record->size;
-    item.ldro = record->ldro;
-    item.crcEnable = record->crc != 0;
-    item.iqReverse = record->iq != 0;
-    item.header = record->header != 0;
+    if (paramsKnown) {
+        // 历史来源：0=扫描导入 1=重点导入 2=控守导入 3=扫描命中导入
+        item.historyType = (record->dataType == 0) ? 3
+                         : (record->dataType == 2 ? 2 : 1);
+        item.crMask = quint8(1u << (record->cr - 1));
+        // 命中帧没带长度时同样按未知落 0/0（不要拿 255 当哨兵，否则与真实 255 分不开）
+        item.size = record->size;
+        item.sizeMax = record->size;
+        item.ldro = record->ldro;
+        item.crcEnable = record->crc != 0;
+        item.iqReverse = record->iq != 0;
+        item.header = record->header != 0;
+    } else {
+        // CAD 检出（kind=2）：解调参数未知，不拿库里的兜底默认值冒充结论。
+        // crMask 全 0x0F 待遍历，长度未知留 0/0（界面按来源标"-"），
+        // 其余字段用安全默认值，开局由 MonitorScanTask 按 pollParam 组合表确认。
+        item.historyType = 0;               // 扫描导入（参数未知，待遍历）
+        item.crMask = 0x0F;
+        item.size = 0;
+        item.sizeMax = 0;
+        item.ldro = 0;
+        item.crcEnable = false;
+        item.iqReverse = false;
+        item.header = record->header != 0;
+    }
 
     // 全量替换语义：先取回已有条目，追加后整体落库
     QList<TemplateMonitorItem> items = m_service->loadMonitorItems(m_templateId, true);
