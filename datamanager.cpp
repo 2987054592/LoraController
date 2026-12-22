@@ -182,15 +182,19 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_scan_channel ("
                "ch_500k_enable INTEGER NOT NULL DEFAULT 1,"
                "ch_500k_step INTEGER NOT NULL DEFAULT 100000,"
                "ch_500k_sf_bit INTEGER NOT NULL DEFAULT 127,"
+               "ch_500k_custom INTEGER NOT NULL DEFAULT 0,"
                "ch_250k_enable INTEGER NOT NULL DEFAULT 0,"
                "ch_250k_step INTEGER NOT NULL DEFAULT 100000,"
                "ch_250k_sf_bit INTEGER NOT NULL DEFAULT 127,"
+               "ch_250k_custom INTEGER NOT NULL DEFAULT 0,"
                "ch_125k_enable INTEGER NOT NULL DEFAULT 0,"
                "ch_125k_step INTEGER NOT NULL DEFAULT 100000,"
                "ch_125k_sf_bit INTEGER NOT NULL DEFAULT 127,"
+               "ch_125k_custom INTEGER NOT NULL DEFAULT 0,"
                "ch_625k_enable INTEGER NOT NULL DEFAULT 0,"
                "ch_625k_step INTEGER NOT NULL DEFAULT 100000,"
                "ch_625k_sf_bit INTEGER NOT NULL DEFAULT 127,"
+               "ch_625k_custom INTEGER NOT NULL DEFAULT 0,"
                "UNIQUE(template_id, device_id, chip))"),
 
 // ---- template_monitor_profile：重点扫描策略（1:1 模板，宏观层）----
@@ -309,6 +313,16 @@ QStringLiteral("CREATE TABLE IF NOT EXISTS template_guard ("
     if (!ensureColumn(q, QStringLiteral("template_guard"), QStringLiteral("ldro"),
                       QStringLiteral("INTEGER NOT NULL DEFAULT 0"))) {
         return false;
+    }
+    // 老库补列：template_scan_channel.ch_*_custom（自定义步进开关）
+    for (const QString &c : { QStringLiteral("ch_500k_custom"),
+                              QStringLiteral("ch_250k_custom"),
+                              QStringLiteral("ch_125k_custom"),
+                              QStringLiteral("ch_625k_custom") }) {
+        if (!ensureColumn(q, QStringLiteral("template_scan_channel"), c,
+                          QStringLiteral("INTEGER NOT NULL DEFAULT 0"))) {
+            return false;
+        }
     }
     return true;
 }

@@ -55,12 +55,16 @@ QTabWidget QPushButton {
     font-size: 14pt;
 }
 
-/* 弹窗里的输入框给一点内边距，与页签内表单保持一致 */
+/* 弹窗里的输入框给一点内边距，显得更饱满；显式补 border/background 让样式引擎
+   有完整绘制规则，避免默认框架在 Windows 下留下白色残边 */
 #BaseDialog QLineEdit,
 #BaseDialog QComboBox,
 #BaseDialog QSpinBox,
 #BaseDialog QDoubleSpinBox {
     padding: 4px 8px;
+    border: 1px solid #b6b6b6;
+    border-radius: 2px;
+    background: #ffffff;
 }
 
 /* 弹窗标题 */
@@ -79,4 +83,16 @@ QTabWidget QPushButton {
 #BaseDialog QPushButton#confirmButton {
     padding: 0;
     font-size: 14pt;
+}
+
+/* 隐藏 QComboBox 下拉箭头 */
+QComboBox::drop-down {
+    width: 0px;      /* 把右侧箭头按钮区域收缩为 0 宽 */
+    border: none;
+}
+
+QComboBox::down-arrow {
+    image: none;     /* 不画箭头图形（双保险） */
+    width: 0px;
+    height: 0px;
 }

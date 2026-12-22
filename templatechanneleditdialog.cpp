@@ -183,10 +183,14 @@ void TemplateChannelEditDialog::loadChannel()
     const quint16 sfBit[kBwGroups] = {
         ch.ch500kSfBit, ch.ch250kSfBit, ch.ch125kSfBit, ch.ch625kSfBit
     };
+    const bool custom[kBwGroups] = {
+        ch.ch500kCustom, ch.ch250kCustom, ch.ch125kCustom, ch.ch625kCustom
+    };
 
     for (int i = 0; i < m_groups.size() && i < kBwGroups; ++i) {
         const BwGroupWidgets &group = m_groups.at(i);
         group.enable->setChecked(on[i]);
+        group.custom->setChecked(custom[i]);
         group.step->setValue(int(qMax(1u, step[i] / kKHz)));    // Hz → kHz
         applySfMask(group.sf, sfBit[i]);
         setGroupEnabled(group, on[i]);
@@ -217,18 +221,22 @@ TemplateScanChannel TemplateChannelEditDialog::buildChannel() const
     ch.ch500kEnable = g5.enable->isChecked();
     ch.ch500kStep   = quint32(g5.step->value()) * kKHz;
     ch.ch500kSfBit  = sfMaskOf(g5.sf);
+    ch.ch500kCustom = g5.custom->isChecked();
 
     ch.ch250kEnable = g25.enable->isChecked();
     ch.ch250kStep   = quint32(g25.step->value()) * kKHz;
     ch.ch250kSfBit  = sfMaskOf(g25.sf);
+    ch.ch250kCustom = g25.custom->isChecked();
 
     ch.ch125kEnable = g12.enable->isChecked();
     ch.ch125kStep   = quint32(g12.step->value()) * kKHz;
     ch.ch125kSfBit  = sfMaskOf(g12.sf);
+    ch.ch125kCustom = g12.custom->isChecked();
 
     ch.ch625kEnable = g62.enable->isChecked();
     ch.ch625kStep   = quint32(g62.step->value()) * kKHz;
     ch.ch625kSfBit  = sfMaskOf(g62.sf);
+    ch.ch625kCustom = g62.custom->isChecked();
 
     return ch;
 }

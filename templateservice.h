@@ -54,15 +54,19 @@ struct TemplateScanChannel {
     bool    ch500kEnable = true;
     quint32 ch500kStep = 100000;
     quint16 ch500kSfBit = 127;
+    bool    ch500kCustom = false;   // 500K 自定义步进开关
     bool    ch250kEnable = false;
     quint32 ch250kStep = 100000;
     quint16 ch250kSfBit = 127;
+    bool    ch250kCustom = false;   // 250K 自定义步进开关
     bool    ch125kEnable = false;
     quint32 ch125kStep = 100000;
     quint16 ch125kSfBit = 127;
+    bool    ch125kCustom = false;   // 125K 自定义步进开关
     bool    ch625kEnable = false;   // 固件无 62.5K 枚举，当前仅存库
     quint32 ch625kStep = 100000;
     quint16 ch625kSfBit = 127;
+    bool    ch625kCustom = false;   // 62.5K 自定义步进开关
 };
 
 // 重点扫描策略（template_monitor_profile，1:1 模板）：阀门③ 重点扫描 → 控守。

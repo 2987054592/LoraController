@@ -109,13 +109,16 @@ public:
         q.prepare(QStringLiteral(
             "INSERT INTO template_scan_channel ("
             "template_id, device_id, chip, is_enable, freq_start, freq_stop, "
-            "ch_500k_enable, ch_500k_step, ch_500k_sf_bit, "
-            "ch_250k_enable, ch_250k_step, ch_250k_sf_bit, "
-            "ch_125k_enable, ch_125k_step, ch_125k_sf_bit, "
-            "ch_625k_enable, ch_625k_step, ch_625k_sf_bit) "
+            "ch_500k_enable, ch_500k_step, ch_500k_sf_bit, ch_500k_custom, "
+            "ch_250k_enable, ch_250k_step, ch_250k_sf_bit, ch_250k_custom, "
+            "ch_125k_enable, ch_125k_step, ch_125k_sf_bit, ch_125k_custom, "
+            "ch_625k_enable, ch_625k_step, ch_625k_sf_bit, ch_625k_custom) "
             "VALUES ("
             ":tid, :dev, :chip, :en, :fs, :fe, "
-            ":e5, :t5, :sf5, :e25, :t25, :sf25, :e12, :t12, :sf12, :e62, :t62, :sf62)"));
+            ":e5, :t5, :sf5, :c5, "
+            ":e25, :t25, :sf25, :c25, "
+            ":e12, :t12, :sf12, :c12, "
+            ":e62, :t62, :sf62, :c62)"));
         for (const TemplateScanChannel &it : items) {
             q.bindValue(QStringLiteral(":tid"), it.templateId);
             q.bindValue(QStringLiteral(":dev"), int(it.deviceId));
@@ -126,15 +129,19 @@ public:
             q.bindValue(QStringLiteral(":e5"), it.ch500kEnable ? 1 : 0);
             q.bindValue(QStringLiteral(":t5"), qint64(it.ch500kStep));
             q.bindValue(QStringLiteral(":sf5"), int(it.ch500kSfBit));
+            q.bindValue(QStringLiteral(":c5"), it.ch500kCustom ? 1 : 0);
             q.bindValue(QStringLiteral(":e25"), it.ch250kEnable ? 1 : 0);
             q.bindValue(QStringLiteral(":t25"), qint64(it.ch250kStep));
             q.bindValue(QStringLiteral(":sf25"), int(it.ch250kSfBit));
+            q.bindValue(QStringLiteral(":c25"), it.ch250kCustom ? 1 : 0);
             q.bindValue(QStringLiteral(":e12"), it.ch125kEnable ? 1 : 0);
             q.bindValue(QStringLiteral(":t12"), qint64(it.ch125kStep));
             q.bindValue(QStringLiteral(":sf12"), int(it.ch125kSfBit));
+            q.bindValue(QStringLiteral(":c12"), it.ch125kCustom ? 1 : 0);
             q.bindValue(QStringLiteral(":e62"), it.ch625kEnable ? 1 : 0);
             q.bindValue(QStringLiteral(":t62"), qint64(it.ch625kStep));
             q.bindValue(QStringLiteral(":sf62"), int(it.ch625kSfBit));
+            q.bindValue(QStringLiteral(":c62"), it.ch625kCustom ? 1 : 0);
             if (!q.exec())
                 return false;
         }
@@ -165,15 +172,19 @@ public:
             it.ch500kEnable = q.value(QStringLiteral("ch_500k_enable")).toInt() != 0;
             it.ch500kStep = q.value(QStringLiteral("ch_500k_step")).toUInt();
             it.ch500kSfBit = quint16(q.value(QStringLiteral("ch_500k_sf_bit")).toUInt());
+            it.ch500kCustom = q.value(QStringLiteral("ch_500k_custom")).toInt() != 0;
             it.ch250kEnable = q.value(QStringLiteral("ch_250k_enable")).toInt() != 0;
             it.ch250kStep = q.value(QStringLiteral("ch_250k_step")).toUInt();
             it.ch250kSfBit = quint16(q.value(QStringLiteral("ch_250k_sf_bit")).toUInt());
+            it.ch250kCustom = q.value(QStringLiteral("ch_250k_custom")).toInt() != 0;
             it.ch125kEnable = q.value(QStringLiteral("ch_125k_enable")).toInt() != 0;
             it.ch125kStep = q.value(QStringLiteral("ch_125k_step")).toUInt();
             it.ch125kSfBit = quint16(q.value(QStringLiteral("ch_125k_sf_bit")).toUInt());
+            it.ch125kCustom = q.value(QStringLiteral("ch_125k_custom")).toInt() != 0;
             it.ch625kEnable = q.value(QStringLiteral("ch_625k_enable")).toInt() != 0;
             it.ch625kStep = q.value(QStringLiteral("ch_625k_step")).toUInt();
             it.ch625kSfBit = quint16(q.value(QStringLiteral("ch_625k_sf_bit")).toUInt());
+            it.ch625kCustom = q.value(QStringLiteral("ch_625k_custom")).toInt() != 0;
             out.append(it);
         }
         return true;
