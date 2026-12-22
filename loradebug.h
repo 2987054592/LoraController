@@ -17,7 +17,7 @@
  * 用法：LORA_DBG("[TAG] text=" << value);
  * 注意：quint8 会被 qDebug 当字符打印，数值统一用 int(...) 强转。 */
 #ifndef LORA_TASK_DEBUG
-#define LORA_TASK_DEBUG 0
+#define LORA_TASK_DEBUG 1
 #endif
 
 #if LORA_TASK_DEBUG

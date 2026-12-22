@@ -12,6 +12,7 @@
 #include "itaskparamsource.h"
 #include "loradebug.h"
 #include "loracommonstruct.h"
+#include "scancoverage.h"
 #include "taskmanager.h"
 #include "tasktemplate.h"
 #include "tasktypes.h"
@@ -84,15 +85,17 @@ private:
     quint32 m_total = 0;
 };
 
-/* ============ 信号键（计数与去重统一标准，2026-12-21 修订） ============
- * 身份 = (freqHz, sf)：同频同 SF 视为同一信号，不按 bw 拆分——同一载波会在
- * 多个 BW 组下被重复检出（固件 BW→SF→freq 循环），bw 参与身份会把同一信号
- * 的计数/去重拆散。对齐 New：scan_data 归并 key 即 (freq, SF 组)，
- * 升级去重按 scan_data.id 拦（onScanFurtherMon:888）。
- * bw 不进身份，只作为触发命中快照（SignalEntry.bw）供派发组装 req.bw。 */
-inline quint64 scanSignalKey(quint32 freqHz, quint8 sf)
+/* ============ 信号键（计数与去重统一标准，P2.14 组化修订） ============
+ * 身份 = 根点三元组 (freqHz, rootBwIdx, rootSf)：命中档位先归组到组内根点，
+ * 同组多档 (bw,sf) 命中进同一计数桶（少扫只发 root，检出坐标即 root）。
+ * 必须带 rootBwIdx：组表 9 个组头中 SF11 出现 3 次、SF12 出现 3 次，
+ * 只带 rootSf 会把不同组的命中误并同桶（P2.14 关键修正）。
+ * bw 不进根身份，仅作触发命中快照（SignalEntry.bw）供派发组装 req.bw。 */
+inline quint64 scanSignalKey(quint32 freqHz, int rootBwIdx, quint8 rootSf)
 {
-    return (static_cast<quint64>(freqHz) << 8) | sf;
+    return (static_cast<quint64>(freqHz) << 16)
+         | (static_cast<quint64>(static_cast<quint8>(rootBwIdx)) << 8)
+         | rootSf;
 }
 
 /* 第二阈值键 = monitor_param 完整参数（P2.12 §5）：
@@ -135,7 +138,8 @@ inline uint qHash(const MonitorParamKey &k, uint seed = 0)
 /* ============ SignalTaskTracker：升级链（P2.12，唯一缺口） ============
  * 职责：命中聚合与阈值判定 → 防重复派发 → 升级任务派生。
  *   扫描 → MonitorScan（先 crProbePlan 探测，收尾后派正式 monitorScanPlan 全量遍历）
- *        → 确认达标直接 GuardTask（guardBase crMask=0x0F + applyHit，无 MonitorTask 中转）。
+ *        → 确认达标直接 GuardTask（guardBase + applyHit；crMask 锁确认实测 CR
+ *          单位位图，2026-12-22 拍板 B，见项目文档 §12；无 MonitorTask 中转）。
  *
  * 对齐 New 的三处拍板（2026-12-21 修订，覆盖 P2.12 原拍板）：
  *   1. 不锁 CR：正式遍历矩阵只由 pollParam 决定（nextMonitorScanPollConfig:3871
@@ -195,11 +199,21 @@ private slots:
         }
 
         // —— 第一阈值：扫描命中计数（phase=1，kind=1/2 都计入，P2.12 §3）——
+        // P2.14：命中档位先归组到组内根点（rootOf 查静态组表），
+        // 再按 (freq, rootBwIdx, rootSf) 三元键计数/去重。
         if (hit.phase == 1) {
             if (!m_policy.autoDetect || m_policy.adCount == 0) {
                 return;   // 阈值关闭（未勾选或次数<=0）不触发
             }
-            const quint64 skey = scanSignalKey(hit.freqHz, hit.sf);
+            int rootBwIdx = 0;
+            quint8 rootSf = hit.sf;
+            const int hitBwIdx = ScanSfCoverageRule::bwIdxOfByte(hit.bw);
+            if (hitBwIdx >= 0) {
+                const ScanSfPoint r = ScanSfCoverageRule::rootOf(hitBwIdx, hit.sf);
+                rootBwIdx = r.bwIdx;
+                rootSf = r.sf;
+            }
+            const quint64 skey = scanSignalKey(hit.freqHz, rootBwIdx, rootSf);
             SlidingWindowCounter &w = windowFor(m_scanWindows, skey,
                                                 m_policy.adTimeMin * 60);
             w.add(now, 1);
@@ -426,7 +440,12 @@ private:
         return taskId;
     }
 
-    // 第三派：控守（无 CR 探测：guardBase 基底 crMask=0x0F，任务内自遍历 CR，P2.12 §2）
+    // 第三派：控守（无 CR 探测、无 MonitorTask 中转，P2.12 §2）。
+    // CR 口径（2026-12-22 拍板 B）：crMask = 确认命中的实测 CR 单位位图——
+    // 该 CR 已被真实解调验证（applyHit 注释口径），控守直守不遍历；
+    // hit.cr 无效（0 或越界）时兜底 crMask=0x0F 全遍历（对齐 New 语义：
+    // New 继承监测 param 的累积 CR 位图，当前链内 cr 恒定 ⇒ 等价单值）。
+    // 开局路径不受影响：条目 crMask 由用户勾选决定（dbparamsource itemToRequest）。
     // 组装结果经 outReq 带出，写入 GuardContext 供收尾重派复用。
     qint64 dispatchGuard(const HitSummary &hit, RxTaskRequest *outReq)
     {
@@ -436,6 +455,9 @@ private:
         }
         RxTaskRequest req = m_src->guardBase(m_policy.templateId);
         req = applyHit(req, hit);          // freq/sf/bw/cr/ldro/crc/header/iq/pktLen 覆盖
+        req.crMask = (hit.cr >= 1 && hit.cr <= 4)
+                         ? static_cast<quint8>(1u << (hit.cr - 1))
+                         : quint8(0x0F);   // 实测 CR 锁单值；无效兜底全遍历
         req.execTimes = static_cast<quint16>(m_policy.acCount);   // acCount 透传（0=常驻）
         if (outReq) {
             *outReq = req;

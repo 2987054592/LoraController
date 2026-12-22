@@ -4,6 +4,7 @@
 #include <QList>
 
 #include "itaskparamsource.h"
+#include "scancoverage.h"
 #include "templateservice.h"
 
 // 参数源的唯一实现：全部参数从 db（配置库 loraSystem.db）读。
@@ -34,6 +35,9 @@ public:
     // 一条 CAD_REQ 可带多个 BW 组：把该行里所有开启的 BW 组都装进去（4 组同时扫）。
     // 每组带自己的步进（固件按组取）；遍历轮数取自 template_scan_profile。
     // 固件 lora_bw_t 没有 62.5K，故 62.5K 组跳过（仅存库）。
+    // P2.14 少扫：每个勾选点 → 查静态组表 → 组头(root)（受 isCoverageAssoc 开关控制，
+    // 关闭时 root=自身，勾什么扫什么）；同组多点映射到同一 root 天然去重；
+    // root 落在未启用 BW 组时补开该组（步进取该组步进列/默认 100k）。
     QList<ScanLaunch> scanLaunches(qint64 templateId) override
     {
         QList<ScanLaunch> out;
@@ -49,37 +53,41 @@ public:
             launch.req.freqStepHz  = 100000;
             bool stepTaken = false;
 
-            if (it.ch500kEnable) {
-                ScanBwGroup g;
-                g.bw = 0x06;                    // 500K
-                g.stepHz = stepOrDefault(it.ch500kStep);
-                g.sf = sfBitToList(it.ch500kSfBit);
-                if (!g.sf.isEmpty()) {
-                    launch.req.groups.append(g);
-                    if (!stepTaken) { launch.req.freqStepHz = g.stepHz; stepTaken = true; }
+            // 源位图（组表坐标：0=62.5K 1=125K 2=250K 3=500K；只填启用组）
+            quint8 srcMask[SCAN_COVERAGE_BW_COUNT] = {0, 0, 0, 0};
+            if (it.ch625kEnable)  srcMask[SCAN_BW_IDX_62_5] = quint8(it.ch625kSfBit);  // 仅存库，固件无枚举
+            if (it.ch125kEnable)  srcMask[SCAN_BW_IDX_125]  = quint8(it.ch125kSfBit);
+            if (it.ch250kEnable)  srcMask[SCAN_BW_IDX_250]  = quint8(it.ch250kSfBit);
+            if (it.ch500kEnable)  srcMask[SCAN_BW_IDX_500]  = quint8(it.ch500kSfBit);
+
+            // 勾选点逐点归组：开启关联 → 组头；关闭关联 → 自身（勾什么扫什么）
+            quint8 sendMask[SCAN_COVERAGE_BW_COUNT] = {0, 0, 0, 0};
+            for (int i = SCAN_BW_IDX_125; i <= SCAN_BW_IDX_500; ++i) {
+                for (quint8 sf = SCAN_COVERAGE_SF_MIN; sf <= SCAN_COVERAGE_SF_MAX; ++sf) {
+                    if (!(srcMask[i] & ScanSfCoverageRule::sfMask(sf)))
+                        continue;
+                    const ScanSfPoint r = prof.isCoverageAssoc
+                        ? ScanSfCoverageRule::rootOf(i, sf)   // 开启关联：归到组头
+                        : ScanSfPoint{i, sf};                 // 关闭关联：自身
+                    sendMask[r.bwIdx] |= ScanSfCoverageRule::sfMask(r.sf);
                 }
             }
-            if (it.ch250kEnable) {
+
+            // 按非零组重建下发（root 组未启用也在 sendMask 里，等价补开）
+            for (int idx = SCAN_BW_IDX_125; idx <= SCAN_BW_IDX_500; ++idx) {
+                if (sendMask[idx] == 0)
+                    continue;
                 ScanBwGroup g;
-                g.bw = 0x05;                    // 250K
-                g.stepHz = stepOrDefault(it.ch250kStep);
-                g.sf = sfBitToList(it.ch250kSfBit);
-                if (!g.sf.isEmpty()) {
-                    launch.req.groups.append(g);
-                    if (!stepTaken) { launch.req.freqStepHz = g.stepHz; stepTaken = true; }
-                }
+                g.bw = ScanSfCoverageRule::bwByteOf(idx);
+                g.stepHz = stepOrDefault(idx == SCAN_BW_IDX_125 ? it.ch125kStep
+                                         : idx == SCAN_BW_IDX_250 ? it.ch250kStep
+                                         : it.ch500kStep);
+                g.sf = sfBitToList(sendMask[idx]);
+                if (g.sf.isEmpty())
+                    continue;
+                launch.req.groups.append(g);
+                if (!stepTaken) { launch.req.freqStepHz = g.stepHz; stepTaken = true; }
             }
-            if (it.ch125kEnable) {
-                ScanBwGroup g;
-                g.bw = 0x04;                    // 125K
-                g.stepHz = stepOrDefault(it.ch125kStep);
-                g.sf = sfBitToList(it.ch125kSfBit);
-                if (!g.sf.isEmpty()) {
-                    launch.req.groups.append(g);
-                    if (!stepTaken) { launch.req.freqStepHz = g.stepHz; stepTaken = true; }
-                }
-            }
-            // 62.5K：固件无对应枚举，忽略
 
             if (launch.req.groups.isEmpty())
                 continue;                       // 该芯片没有任何可用 BW 组，跳过

@@ -87,6 +87,7 @@ HEADERS += \
     itaskcommandport.h \
     itaskcontext.h \
     garrisonmanager.h \
+    scancoverage.h \
     signaltasktracker.h \
     dbparamsource.h \
     itaskparamsource.h \
