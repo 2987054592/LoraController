@@ -10,6 +10,7 @@
 #include "appservice.h"
 #include "dataservice.h"
 #include "itaskparamsource.h"
+#include "loradebug.h"
 #include "loracommonstruct.h"
 #include "taskmanager.h"
 #include "tasktemplate.h"
@@ -202,10 +203,15 @@ private slots:
             SlidingWindowCounter &w = windowFor(m_scanWindows, skey,
                                                 m_policy.adTimeMin * 60);
             w.add(now, 1);
+            LORA_DBG("[UPGRADE] 第一阈值计数 freq=" << hit.freqHz
+                     << " sf=" << static_cast<int>(hit.sf)
+                     << " 窗口=" << m_policy.adTimeMin << "min 计数=" << w.count(now)
+                     << "/" << m_policy.adCount);
             if (w.count(now) < m_policy.adCount) {
                 return;
             }
             if (m_signals.contains(skey)) {
+                LORA_DBG("[UPGRADE] 第一阈值去重：该信号已在升级链，跳过派发");
                 return;   // 该信号已在升级链路中：去重（cf. New onScanFurtherMon:888）
             }
             SignalEntry e;
@@ -233,10 +239,16 @@ private slots:
             SlidingWindowCounter &w = windowFor(m_confirmWindows, mkey,
                                                 m_policy.acTimeMin * 60);
             w.add(now, 1);
+            LORA_DBG("[UPGRADE] 第二阈值计数 freq=" << hit.freqHz
+                     << " sf=" << static_cast<int>(hit.sf)
+                     << " cr=" << static_cast<int>(hit.cr)
+                     << " 窗口=" << m_policy.acTimeMin << "min 计数=" << w.count(now)
+                     << "/" << m_policy.acDetectCount);
             if (w.count(now) < m_policy.acDetectCount) {
                 return;
             }
             if (m_guards.contains(mkey)) {
+                LORA_DBG("[UPGRADE] 第二阈值去重：同 monitor_param 已派控守，跳过");
                 return;   // 同 monitor_param 已派控守：去重（cf. New contains TaskCreated 拒绝）
             }
             GuardContext ctx;
@@ -378,7 +390,11 @@ private:
         RxLaunch launch;
         launch.req = req;
         launch.candidates = candidates;
-        return m_tasks->submitMonitorScan(launch, plan);
+        const qint64 taskId = m_tasks->submitMonitorScan(launch, plan);
+        LORA_DBG("[UPGRADE] 派 CR 探测 freq=" << e.freqHz << " sf=" << static_cast<int>(e.sf)
+                 << " bw=" << static_cast<int>(e.bw) << " 步数=" << plan.steps.size()
+                 << " 候选=" << loraChipsText(candidates) << " task=" << taskId);
+        return taskId;
     }
 
     // 第二派：正式重点扫描 —— 对齐 New（APQLoraScheduler.cpp:3871）：
@@ -402,7 +418,12 @@ private:
         RxLaunch launch;
         launch.req = req;
         launch.candidates = candidates;
-        return m_tasks->submitMonitorScan(launch, plan);
+        const qint64 taskId = m_tasks->submitMonitorScan(launch, plan);
+        LORA_DBG("[UPGRADE] 派正式重点扫描 freq=" << e.freqHz
+                 << " sf=" << static_cast<int>(e.sf) << " bw=" << static_cast<int>(e.bw)
+                 << " 组合数=" << plan.steps.size()
+                 << " 候选=" << loraChipsText(candidates) << " task=" << taskId);
+        return taskId;
     }
 
     // 第三派：控守（无 CR 探测：guardBase 基底 crMask=0x0F，任务内自遍历 CR，P2.12 §2）
@@ -422,7 +443,13 @@ private:
         RxLaunch launch;
         launch.req = req;
         launch.candidates = candidates;
-        return m_tasks->submitGuard(launch);
+        const qint64 taskId = m_tasks->submitGuard(launch);
+        LORA_DBG("[UPGRADE] 派控守 freq=" << req.freqHz
+                 << " sf=" << static_cast<int>(req.sf) << " bw=" << static_cast<int>(req.bw)
+                 << " crMask=" << static_cast<int>(req.crMask)
+                 << " execTimes=" << req.execTimes
+                 << " 候选=" << loraChipsText(candidates) << " task=" << taskId);
+        return taskId;
     }
 
     void onTaskFinished(qint64 taskId, bool ok)

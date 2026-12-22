@@ -1,8 +1,12 @@
 #include "taskdispatcher.h"
 #include "abstracttask.h"
+#include "loradebug.h"
 
 #include <QDateTime>
 #include <QTimer>
+
+// 调度诊断：[SCHED] 派发/回队/重试/芯片占用，受 LORA_TASK_DEBUG 总开关控制
+#define SD_DBG(...) LORA_DBG("[SCHED] " << __VA_ARGS__)
 
 TaskDispatcher::TaskDispatcher(ITaskCommandPort *port, ITaskContext *context,
                                QObject *parent)
@@ -41,6 +45,9 @@ void TaskDispatcher::enqueue(qint64 taskId)
         m_queue.append(taskId);
     }
 
+    SD_DBG("入队 id=" << taskId << " type=" << taskTypeName(task->type())
+           << " 候选=" << loraChipsText(task->candidates())
+           << " | 队列=" << m_queue.size() << " 忙芯片=" << m_busyChips.size());
     emit queueChanged();
     dispatch();
 }
@@ -96,6 +103,8 @@ void TaskDispatcher::clear()
 void TaskDispatcher::markChipIdle(quint8 deviceId, quint8 chip)
 {
     m_busyChips.remove(taskChipKey(deviceId, chip));
+    SD_DBG("芯片空闲 d" << static_cast<int>(deviceId) << "/c" << static_cast<int>(chip)
+           << " | 忙芯片剩=" << m_busyChips.size() << " 队列=" << m_queue.size());
     dispatch();
 }
 
@@ -210,6 +219,10 @@ void TaskDispatcher::dispatch()
         ChipRef chosen;
         if (!firstFreeChip(task, &chosen)) {
             // 候选全忙/全禁/全离线：原优先级回队，等资源空出来再试。
+            SD_DBG("等待 id=" << taskId << " type=" << taskTypeName(task->type())
+                   << " 候选全忙/禁/离线=" << loraChipsText(task->candidates())
+                   << " 有效优先级=" << task->effectivePriority(nowMs())
+                   << " | 队列=" << m_queue.size() << " 忙芯片=" << m_busyChips.size());
             m_queue.insert(qMin(index, m_queue.size()), taskId);
             break;
         }
@@ -235,6 +248,8 @@ void TaskDispatcher::dispatch()
                 if (cbTask->retryCount() < cbTask->maxRetry()) {
                     scheduleRetry(taskId);
                 } else {
+                    SD_DBG("放弃 id=" << taskId << " ACK失败 err=" << errorCode
+                           << " 重试耗尽=" << cbTask->retryCount() << "/" << cbTask->maxRetry());
                     cbTask->setState(TaskState::Aborted);
                     emit taskFailed(taskId, errorCode);
                 }
@@ -248,6 +263,13 @@ void TaskDispatcher::dispatch()
             task->deferTo(0);   // 已真正下发：清掉重试退避，后续多步推进不再被旧时间窗卡住
             task->setState(TaskState::Running);
             task->markStarted(nowMs());
+            SD_DBG("下发 id=" << taskId << " type=" << taskTypeName(task->type())
+                   << " → d" << static_cast<int>(chosen.deviceId)
+                   << "/c" << static_cast<int>(chosen.chip)
+                   << " 优先级=" << task->effectivePriority(nowMs())
+                   << " | 队列剩=" << m_queue.size()
+                   << " 忙芯片=" << m_busyChips.size()
+                   << " 占用=" << loraKeysText(m_busyChips));
             emit taskDispatched(taskId, static_cast<int>(task->type()));
         }
     }
@@ -286,6 +308,9 @@ void TaskDispatcher::scheduleRetry(qint64 taskId)
         m_queue.append(taskId);
     }
 
+    SD_DBG("重试 id=" << taskId << " 第" << task->retryCount() << "次"
+           << " 延迟至+" << task->retryCount() << "s"
+           << " | 队列=" << m_queue.size());
     emit taskDeferred(taskId, TaskErrSendFailed);
     emit queueChanged();
 }

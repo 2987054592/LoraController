@@ -1,7 +1,11 @@
 #include "taskmanager.h"
 #include "tasks.h"
+#include "loradebug.h"
 
 #include <QDateTime>
+
+// 调度诊断：[TASK] 任务创建/结束/资源快照，受 LORA_TASK_DEBUG 总开关控制
+#define TM_DBG(...) LORA_DBG("[TASK] " << __VA_ARGS__)
 
 TaskManager::TaskManager(ITaskCommandPort *port, QObject *parent)
     : QObject(parent)
@@ -95,6 +99,14 @@ qint64 TaskManager::addTask(std::unique_ptr<AbstractTask> task)
 
     m_tasks.emplace(id, std::move(task));
     m_session.taskCount++;
+
+    // 下发任务：id/类型/候选芯片/优先级/队列与占用快照
+    TM_DBG("新建 id=" << id << " type=" << taskTypeName(taskById(id)->type())
+           << " 候选=" << loraChipsText(taskById(id)->candidates())
+           << " 优先级=" << taskById(id)->basePriority()
+           << " | 当前任务总数=" << static_cast<int>(m_tasks.size())
+           << " 队列=" << m_dispatcher->queuedCount()
+           << " 运行=" << m_running.size());
     return id;
 }
 
@@ -148,6 +160,11 @@ void TaskManager::endSession(int status)
 
     m_session.active = false;
     m_session.endedMs = nowMs();
+    TM_DBG("会话结束 session=" << m_session.id << " status=" << status
+           << " 模板=" << m_session.templateId
+           << " 累计任务=" << m_session.taskCount
+           << " 剩余任务=" << static_cast<int>(m_tasks.size())
+           << " 驻守已清账");
     emit sessionChanged(m_session.id, false);
     emit sessionEnded(m_session.id, status);
 }
@@ -262,6 +279,13 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
         // 快照会话候选池：设备离线 replan 需在此池上剔除离线设备后重排
         m_sessionScanPool = pool;
         m_sessionMinCad   = minCad > 0 ? minCad : 1;
+
+        // 芯片资源快照：总候选 / 核心驻守（禁重点）/ 弹性（升级链可选）
+        LORA_DBG("[CHIPS] 扫描会话芯片池=" << loraChipsText(pool)
+                 << " minCad=" << static_cast<int>(minCad > 0 ? minCad : 1)
+                 << " 核心驻守=" << loraKeysText(m_garrison.garrisonedKeys())
+                 << " 弹性候选=" << loraChipsText(m_garrison.elasticChips(pool))
+                 << " 会话任务数=" << m_session.taskCount);
     }
 
     for (const ScanLaunch &launch : launches) {
@@ -580,6 +604,9 @@ void TaskManager::finishTask(qint64 taskId, TaskState state,
     if (!userStopped && errorCode != TaskErrDeviceRemoved) {
         auto *monitorScan = dynamic_cast<MonitorScanTask *>(task);
         if (monitorScan && monitorScan->advance()) {
+            TM_DBG("多步续跑 id=" << taskId << " type=" << taskTypeName(task->type())
+                   << " 步=" << monitorScan->stepIndex() + 1 << "/" << monitorScan->stepCount()
+                   << " d" << static_cast<int>(deviceId) << "/c" << static_cast<int>(chip));
             task->setState(TaskState::Queued);
             // 顺序关键：先回队（queueChanged 时任务已在队列，endSessionIfIdle 不会
             // 因 running 刚清空而误收会话），再释放芯片触发重新派发。
@@ -589,12 +616,23 @@ void TaskManager::finishTask(qint64 taskId, TaskState state,
         }
         auto *guard = dynamic_cast<GuardTask *>(task);
         if (guard && guard->advance()) {
+            TM_DBG("多步续跑 id=" << taskId << " type=" << taskTypeName(task->type())
+                   << " 步=" << guard->stepIndex() + 1 << "/" << guard->stepCount()
+                   << " d" << static_cast<int>(deviceId) << "/c" << static_cast<int>(chip));
             task->setState(TaskState::Queued);
             m_dispatcher->enqueue(taskId);
             m_dispatcher->markChipIdle(deviceId, chip);
             return;
         }
     }
+
+    TM_DBG("任务收尾 id=" << taskId << " type=" << taskTypeName(task->type())
+           << " 状态=" << static_cast<int>(state) << " err=" << errorCode
+           << " 命中=" << hits
+           << " d" << static_cast<int>(deviceId) << "/c" << static_cast<int>(chip)
+           << " | 剩余任务=" << static_cast<int>(m_tasks.size())
+           << " 队列=" << m_dispatcher->queuedCount()
+           << " 运行=" << m_running.size());
 
     if (state == TaskState::Finished) {
         emit taskDone(taskId, deviceId, chip, hits);

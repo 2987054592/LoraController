@@ -2,6 +2,7 @@
 #include "dataservice.h"
 #include "devicemanager.h"
 #include "itaskparamsource.h"
+#include "loradebug.h"
 #include "loradevice.h"
 #include "taskmanager.h"
 #include "tcpmanager.h"
@@ -454,6 +455,9 @@ qint64 AppService::startTemplateById(qint64 templateId, QString *error)
     }
 
     const qint64 tChips = stage.elapsed();
+    LORA_DBG("[CHIPS] 启动模板=" << templateId
+             << " 在线总芯片=" << loraChipsText(allOnlineChips())
+             << " 本次候选=" << loraChipsText(chips));
     const bool ok = startTemplate(m_data->paramSource(), templateId, chips, error);
     const qint64 tStart = stage.elapsed();
     qDebug() << "[START-COST] tpl=" << templateId << "候选查询(ms)=" << tChips

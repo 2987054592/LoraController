@@ -95,6 +95,7 @@ HEADERS += \
     keymonitorpage.h \
     keymonitormodel.h \
     loracommonstruct.h \
+    loradebug.h \
     loradevice.h \
     lorapayload.h \
     lorascanmodel.h \
