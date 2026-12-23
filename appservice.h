@@ -80,7 +80,7 @@ public:
     bool stopTxDirect(DeviceId id, quint8 chip);
     // 开局只传一种任务列表，类型由模板决定；升级任务由运行时按命中频点派生。
     bool startTemplate(const TaskTemplate &tpl, const QList<ScanLaunch> &launches);
-    bool startTemplate(const TaskTemplate &tpl, const QList<RxLaunch> &launches);
+    bool startTemplate(const TaskTemplate &tpl, const QList<GuardLaunch> &guardItems);
     // 参数源统一入口（唯一实现 DbParamSource：全部参数从 db 读）。
     // templateId：当前会话的模板；candidates：目标芯片（调用方给，来源只管参数）。
     // 按模板类型装载条目（Primary 混合下发：按 historyType 分流两类任务）。

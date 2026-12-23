@@ -196,19 +196,58 @@ public:
     }
 
     // 场景 3：is_enable=1 控守条目 → GuardTask。
-    // crMask 单位 = 定点守不遍历（execTimes=0 常驻无限，>0 有限轮跑满自报结束）；
-    // 多位 = 任务内逐 CR 遍历：>0 每步自报续跑，=0 也由遍历窗口超时推进。
-    // 收包轮数取自 template_guard_profile；同步字取模板级。
-    QList<RxLaunch> guardLaunches(qint64 templateId) override
+    // 同测点条目归并成单 plan（键 freqHz|sf|bw|ldro|header，同步字恒为模板级），
+    // steps = crMask 全部位 ×（iq/crc 取条目）× size（单值，0 按 255 最大包长）逐组展开；
+    // 一测点一 GuardTask 任务内遍历。收包轮数取自 template_guard_profile（0=无限常驻）。
+    QList<GuardLaunch> guardLaunches(qint64 templateId) override
     {
-        QList<RxLaunch> out;
+        QList<GuardLaunch> out;
         if (!m_ts)
             return out;
+
         const TemplateGuardProfile prof = m_ts->loadGuardProfile(templateId);
         const quint16 sw = templateSyncWord(templateId);
+
+        QMap<QString, GuardLaunch> merged;              // 测点键 → launch + 累积 steps
         for (const TemplateGuardItem &it : m_ts->loadGuardItems(templateId, false)) {
-            out.append(itemToLaunch(it, prof.execTimes, sw));
+            const QList<quint8> crList =
+                maskToValues(it.crMask, QList<quint8>{1, 2, 3, 4});
+            if (crList.isEmpty())
+                continue;                               // 脏数据（无 CR 位）：丢弃
+
+            // 测点键：同频点/SF/BW/ldro/头 → 同一任务（同步字恒为模板级）
+            const QString key = QStringLiteral("%1|%2|%3|%4|%5")
+                .arg(it.freqHz).arg(it.sf).arg(it.bw)
+                .arg(it.ldro).arg(it.header ? 1 : 0);
+            if (!merged.contains(key)) {
+                merged.insert(key, GuardLaunch{});
+            }
+            GuardLaunch &m = merged[key];
+            if (m.plan.steps.isEmpty()) {               // 首建：身份参数 + plan 基底
+                m.launch.req    = itemToRequest(it, prof.execTimes, sw);
+                m.plan.syncWord  = sw;
+                m.plan.header    = it.header ? 1 : 0;   // 与固件口径一致（0=显式 1=隐式）
+                m.plan.execTimes = prof.execTimes;      // 0=无限（常驻守）
+            }
+            const quint8 iq   = it.iqReverse ? 1 : 0;
+            const quint8 crc  = it.crcEnable ? 1 : 0;
+            const quint8 size = it.size > 0 ? quint8(qMin<int>(it.size, 255)) : quint8(255);
+            for (quint8 cr : crList) {
+                const MonitorScanStep st{cr, iq, crc, size};
+                bool dup = false;                       // 四元组去重（多条目标参数重叠时合并）
+                for (const MonitorScanStep &x : m.plan.steps) {
+                    if (x.cr == st.cr && x.iq == st.iq
+                     && x.crc == st.crc && x.pktLen == st.pktLen) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup)
+                    m.plan.steps.append(st);
+            }
         }
+        for (const GuardLaunch &m : merged)
+            out.append(m);
         return out;
     }
 
@@ -407,14 +446,6 @@ private:
         RxLaunch launch;
         launch.req = itemToRequest(it, syncWord);
         return launch;   // candidates 由调用方回填
-    }
-
-    static RxLaunch itemToLaunch(const TemplateGuardItem &it, quint16 execTimes,
-                                 quint16 syncWord)
-    {
-        RxLaunch launch;
-        launch.req = itemToRequest(it, execTimes, syncWord);
-        return launch;
     }
 
     // 模板级同步字：从身份表取（缺行时退回固件默认 0x3444）

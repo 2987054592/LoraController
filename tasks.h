@@ -139,25 +139,38 @@ private:
     int m_cursor = 0;           // 当前步索引（0..m_plan.steps.size()-1）
 };
 
-// 控守任务：单点 RX 配置；execTimes=0 表示无限。
-// crMask 多位 → 任务内逐 CR 遍历确认（与重点扫描同构）：crMask 展开成待试 CR 列表，
-// 每 CR 一次 GUARD_REQ → 等下位机 chipTaskFinished 回报 → finishTask 里 advance 续跑下一 CR；
+// 控守任务：单点 RX 配置；execTimes=0 表示无限常驻。
+// plan.steps（crMask 全部位 × iq/crc × size 展开）→ 任务内逐组合遍历确认（与重点扫描同构）：
+// 每组合一次 GUARD_REQ → 等下位机 chipTaskFinished 回报 → finishTask 里 advance 续跑下一组合；
 // kStepTimeoutMs 仅为异常兜底（下位机该回报而未回报时防死等），正常推进由回报驱动。
 class GuardTask : public AbstractTask
 {
 public:
     static constexpr int kStepTimeoutMs = 10000;   // 异常兜底窗口
 
+    // 兜底构造：升级链 dispatchGuard 单条 launch（无 plan）时由 buildLaunchPlan 展开 CR 序列。
     explicit GuardTask(const RxLaunch &launch)
+        : GuardTask(launch, buildLaunchPlan(launch)) {}
+
+    // 开局构造：组合表由参数源 guardLaunches 按测点归并后注入。
+    explicit GuardTask(const RxLaunch &launch, const MonitorScanPlan &plan)
         : AbstractTask(TaskType::Guard, launch.candidates)
         , m_req(launch.req)
-        , m_crList(buildCrList(m_req.crMask))
+        , m_plan(plan)
     {
-        // 多位 = 遍历：挂遍历窗口（每步该回报而未回报时超时推进）；
+        if (m_plan.steps.isEmpty()) {
+            m_plan.steps.append(MonitorScanStep{1, m_req.iq, m_req.crc,
+                                                m_req.pktLen ? m_req.pktLen : 255});
+        }
+        m_req.cr       = m_plan.steps.first().cr;
+        m_req.iq       = m_plan.steps.first().iq;
+        m_req.crc      = m_plan.steps.first().crc;
+        m_req.pktLen   = m_plan.steps.first().pktLen;
+        // 多步 = 遍历：挂遍历窗口（每步该回报而未回报时超时推进）；
         // 单位且 execTimes=0 = 常驻守无限，不设超时；有限轮（>0）也挂窗口兜底
-        const bool stepwise = m_crList.size() > 1;
+        const bool stepwise = m_plan.steps.size() > 1;
         setTimeoutMs(stepwise ? kStepTimeoutMs
-                              : (m_req.execTimes <= 0 ? 0 : kStepTimeoutMs));
+                              : (m_plan.execTimes <= 0 ? 0 : kStepTimeoutMs));
     }
 
     QString name() const override { return taskTypeName(TaskType::Guard); }
@@ -166,7 +179,14 @@ public:
               std::function<void(bool, int)> cb) override
     {
         m_req.chip = m_target.chip;
-        m_req.cr   = m_crList.at(m_cursor);
+        const MonitorScanStep &st = m_plan.steps.at(m_cursor);
+        m_req.cr       = st.cr;
+        m_req.iq       = st.iq;
+        m_req.crc      = st.crc;
+        m_req.pktLen   = st.pktLen;
+        m_req.syncWord = m_plan.syncWord;
+        m_req.header   = m_plan.header;
+        m_req.execTimes = m_plan.execTimes;
         return port && port->sendGuard(m_target.deviceId, m_req, std::move(cb));
     }
 
@@ -175,42 +195,52 @@ public:
         return port && port->stop(m_target.deviceId, m_target.chip);
     }
 
-    // 多步推进：游标 +1；CR 序列试完返回 false → 任务收尾。
+    // 多步推进：游标 +1；组合试完返回 false → 任务收尾。
     // 由 TaskManager 经 dynamic_cast<GuardTask*> 能力查询调用（非基类虚方法）。
     bool advance()
     {
-        if (m_cursor + 1 >= m_crList.size()) {
+        if (m_cursor + 1 >= m_plan.steps.size()) {
             return false;
         }
         ++m_cursor;
         return true;
     }
 
-    int stepCount() const { return m_crList.size(); }
+    int stepCount() const { return m_plan.steps.size(); }
     int stepIndex() const { return m_cursor; }
 
     const RxTaskRequest &request() const { return m_req; }
 
 private:
-    // crMask → 待试 CR 序列（bit0=CR1 … bit3=CR4）；空时兜底 4 个防脏数据。
-    // 其余参数（freq/sf/bw/iq/crc/pktLen/header/syncWord/execTimes）均为条目单值，不遍历。
-    static QList<quint8> buildCrList(quint8 crMask)
+    // 兜底组合表：crMask → 待试 CR 序列（空时兜底 4 个防脏数据）；
+    // iq/crc/pktLen/header/syncWord 取条目单值，execTimes=0（无限）原样保留。
+    static MonitorScanPlan buildLaunchPlan(const RxLaunch &launch)
     {
-        QList<quint8> out;
+        MonitorScanPlan plan;
+        const RxTaskRequest &r = launch.req;
+        plan.syncWord  = r.syncWord;
+        plan.header    = r.header;
+        plan.execTimes = r.execTimes;           // 控守 0=无限 保持原义
+
+        QList<quint8> crList;
         for (int i = 0; i < 4; ++i) {
-            if (crMask & (1u << i)) {
-                out.append(static_cast<quint8>(i + 1));
+            if (r.crMask & (1u << i)) {
+                crList.append(static_cast<quint8>(i + 1));
             }
         }
-        if (out.isEmpty()) {
-            out = QList<quint8>{1, 2, 3, 4};
+        if (crList.isEmpty()) {
+            crList = QList<quint8>{1, 2, 3, 4};
         }
-        return out;
+        const quint8 len = r.pktLen ? r.pktLen : 255;
+        for (quint8 cr : crList) {
+            plan.steps.append(MonitorScanStep{cr, r.iq, r.crc, len});
+        }
+        return plan;
     }
 
-    RxTaskRequest m_req;      // 单步只覆盖 cr，其余字段固定
-    QList<quint8> m_crList;   // crMask 展开的待试 CR 序列（单位 = 单元素）
-    int m_cursor = 0;         // 当前 CR 索引（0..m_crList.size()-1）
+    RxTaskRequest m_req;        // freq/sf/bw/ldro/syncWord 固定取条目+applyHit；组合字段每步覆盖
+    MonitorScanPlan m_plan;     // 组合表（构造时注入）
+    int m_cursor = 0;           // 当前步索引（0..m_plan.steps.size()-1）
 };
 
 // 发射任务：持续发送，直到 stop。

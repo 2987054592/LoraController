@@ -41,7 +41,7 @@ inline RxTaskRequest applyHit(RxTaskRequest base, const HitSummary &hit) {
 //     historyType!=0 条目（-1 手工添加 / 1 重点导入 / 2 控守导入 / 3 扫描命中导入）
 //       → 同测点归并成一张 plan（cr 位图全部位 × size 区间，iq/crc/header/ldro 取条目，
 //         一测点一 MonitorScanTask 遍历）。
-//  3. 控守开局     guardLaunches(templateId)           is_enable=1 条目 → N 个 GuardTask（crMask 多位时任务内逐 CR 遍历）
+//  3. 控守开局     guardLaunches(templateId)           is_enable=1 条目按测点键归并成 plan（cr 位图全部位 × iq/crc × size 单值），一测点一 GuardTask 遍历
 //  4. 扫描→检测升级 monitorScanBase(templateId)    返回模板级基底（sync_word + 安全默认），不查条目
 //  5. 检测→控守升级 guardBase(templateId)          返回模板级基底（sync_word + 无限轮次），不查条目
 // 说明：命中帧自带 freq/sf/bw/cr/ldro/crc/header/iq 与 data_len，升级参数以 hit 为准；
@@ -63,7 +63,7 @@ public:
     // 各类任务的参数装载；返回空列表 = 该类无条目可下。
     virtual QList<ScanLaunch> scanLaunches(qint64 templateId) = 0;          // is_enable=1 条目
     virtual QList<MonitorScanLaunch> monitorScanLaunches(qint64 templateId) = 0;   // 全部条目：historyType==0→首探+全遍历（同测点仅首条前置 CR 探测）；≠0→测点归并 plan
-    virtual QList<RxLaunch>   guardLaunches(qint64 templateId) = 0;         // is_enable=1 条目（固定参数）
+    virtual QList<GuardLaunch> guardLaunches(qint64 templateId) = 0;       // is_enable=1 条目：同测点归并 plan
     virtual QList<TxLaunch>   txLaunches(qint64 templateId) = 0;            // 发射（扩展）
 
     // ---- 升级：基底查询（只依赖模板级参数，与命中无关；命中覆盖由调用方 applyHit 统一做）----

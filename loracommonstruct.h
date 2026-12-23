@@ -319,6 +319,12 @@ struct MonitorScanLaunch {
     RxLaunch launch;
     MonitorScanPlan plan;
 };
+// 控守下发单元：请求（身份参数）+ 组合遍历 plan（同测点多条目归并）。
+// 结构与 MonitorScanLaunch 一致；语义差异只在 execTimes=0 表示无限常驻。
+struct GuardLaunch {
+    RxLaunch launch;
+    MonitorScanPlan plan;
+};
 struct TxLaunch {
     TxRequest req;
     QList<ChipRef> candidates;

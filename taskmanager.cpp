@@ -307,24 +307,24 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
 }
 
 bool TaskManager::startTemplate(const TaskTemplate &tpl,
-                                const QList<RxLaunch> &launches)
+                                const QList<GuardLaunch> &guardItems)
 {
     if (m_session.active) {
         return false;   // A 方案：同一时间只运行一个模板会话
     }
     if (tpl.type != TemplateType::DMRx) {
-        return false;   // 本重载只承载控守模板（固定完整参数 → GuardTask）
+        return false;   // 本重载只承载控守模板（归并 plan → GuardTask）
     }
-    for (const RxLaunch &launch : launches) {
-        if (launch.candidates.isEmpty()) {
+    for (const GuardLaunch &item : guardItems) {
+        if (item.launch.candidates.isEmpty()) {
             return false;
         }
     }
 
     beginSession(tpl);
 
-    for (const RxLaunch &launch : launches) {
-        const qint64 id = addTask(std::make_unique<GuardTask>(launch));
+    for (const GuardLaunch &item : guardItems) {
+        const qint64 id = addTask(std::make_unique<GuardTask>(item.launch, item.plan));
         emit taskQueued(id, static_cast<int>(TaskType::Guard));
         m_dispatcher->enqueue(id);
     }

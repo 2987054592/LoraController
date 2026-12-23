@@ -327,9 +327,9 @@ bool AppService::startTemplate(const TaskTemplate &tpl,
 }
 
 bool AppService::startTemplate(const TaskTemplate &tpl,
-                               const QList<RxLaunch> &launches)
+                               const QList<GuardLaunch> &guardItems)
 {
-    return m_tasks && m_tasks->startTemplate(tpl, launches);
+    return m_tasks && m_tasks->startTemplate(tpl, guardItems);
 }
 
 bool AppService::startTemplate(ITaskParamSource *src, qint64 templateId,
@@ -397,21 +397,22 @@ bool AppService::startTemplate(ITaskParamSource *src, qint64 templateId,
         return true;
     }
     case TemplateType::DMRx: {
-        QList<RxLaunch> launches = src->guardLaunches(templateId);
-        if (launches.isEmpty()) {
+        // 控守全部条目统一 → GuardTask（参数源按测点键归并 plan，一测点一任务遍历）
+        QList<GuardLaunch> guardItems = src->guardLaunches(templateId);
+        if (guardItems.isEmpty()) {
             return fail(QStringLiteral("模板没有启用的控守条目"));
         }
         QList<ChipRef> all;
-        for (RxLaunch &l : launches) {
-            if (l.candidates.isEmpty()) {
-                l.candidates = candidates;
+        for (GuardLaunch &item : guardItems) {
+            if (item.launch.candidates.isEmpty()) {
+                item.launch.candidates = candidates;
             }
-            all.append(l.candidates);
+            all.append(item.launch.candidates);
         }
         if (const QString err = checkCandidatesOnline(all, m_devices); !err.isEmpty()) {
             return fail(err);
         }
-        if (!m_tasks->startTemplate(tpl, launches)) {
+        if (!m_tasks->startTemplate(tpl, guardItems)) {
             return fail(QStringLiteral("启动失败：已有会话在运行或无有效任务"));
         }
         return true;
