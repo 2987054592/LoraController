@@ -28,6 +28,16 @@ struct TaskSession {
     int taskCount = 0;
 };
 
+// 会话开局任务重建快照（§16.4 第二步落盘）：startTemplate 建任务时登记，
+// 自然收尾后按快照原样重建同一任务（永动语义）。type 判别三种开局任务，
+// 未用字段保持默认；升级链派生任务（SignalTaskTracker 派发）不在此表——tracker 自管。
+struct OpeningSnapshot {
+    TaskType type = TaskType::Tx;       // 仅作枚举标签；Tx 无开局任务，默认占位
+    ScanLaunch        scan;             // Scan 会话
+    MonitorScanLaunch monitor;          // Primary 会话（正式归并 plan；isCrProbe 探测不登记）
+    GuardLaunch       guard;            // DMRx 会话（execTimes=0 常驻不登记）
+};
+
 // 任务管理器：任务唯一所有者，负责创建、调度、运行表、超时与收尾。
 // 回调只传 taskId；任务移除后查不到，迟到回调自动失效。
 class TaskManager : public QObject, public ITaskContext
@@ -43,6 +53,10 @@ public:
     // 与 startTemplate(Primary) 的区别：开局 / 运行时升级；参数组织由 SignalTaskTracker 负责。
     qint64 submitMonitorScan(const RxLaunch &launch, const MonitorScanPlan &plan);
     qint64 submitGuard(const RxLaunch &launch);
+    // 开局控守保真重建：同测点归并 plan 直接重提（不走 buildLaunchPlan 退化展开），
+    // §16.4 第二步落盘 resubmitOpening 用；历史双参构造的等价公开入口。
+    // 语义与单参 submitGuard(_) 相同：候选非空 → beginSessionIfNeeded + enqueue。
+    qint64 submitGuard(const RxLaunch &launch, const MonitorScanPlan &plan);
     qint64 submitTx(const TxLaunch &launch);
 
     // 开局只按模板类型收一种任务列表：Scan 模板配 ScanLaunch；
@@ -104,6 +118,9 @@ signals:
     void taskFailed(qint64 taskId, DeviceId deviceId, quint8 chip, int errorCode);
     void sessionChanged(qint64 sessionId, bool active);
     void sessionEnded(qint64 sessionId, int status);   // 会话收尾（status 沿用 TaskState int 值）
+    // 温和停止（§16.4 拍板 B）：UI 停止按钮 → 断链信号。SignalTaskTracker 收到后
+    // 把全登记条目打 CreateDown，等在跑任务自然收尾转 Shutdown 不再续派。
+    void sessionGracefulStop();
 
 private:
     qint64 addTask(std::unique_ptr<AbstractTask> task);
@@ -115,6 +132,9 @@ private:
     // 挡住"的永久驻守泄漏（驻守芯片此后被禁重点任务，只能重启进程恢复）。
     void endSession(int status);
     void finishTask(qint64 taskId, TaskState state, int errorCode, quint32 hits);
+    // 开局任务自然收尾 → 按快照重建同一任务；失败（快照缺失/温和停止）返回 0。
+    // 只有开机三项（Scan/Primary/DMRx）开局任务会命中快照表，升级链任务不在此列。
+    qint64 resubmitOpening(const OpeningSnapshot &snap);
     qint64 takeRunning(DeviceId deviceId, quint8 chip);
     // 通道资源动态 replan（上线/离线统一入口，对齐 New replanScanChannels）：
     // 候选 = 模板登记可扫芯片 ∩ 在线全集，previewCore → 让位（停卸任核心上的任务）
@@ -142,6 +162,12 @@ private:
     QTimer *m_timeoutTimer = nullptr;
     qint64 m_nextTaskId = 1;
     qint64 m_nextSessionId = 0;
+    // 会话温和停止标记（§16.4 拍板 B）：stopSession 置位后，开局任务
+    // 收尾一律不再重建、常驻任务物理停止，有限任务自然跑完即断链。
+    bool m_gracefulStop = false;
+    // 会话开局任务重建快照：taskId → 快照。startTemplate 登记；finishTask 自然收尾
+    // 命中即重建并迁移条目到新任务 id；endSession 清账。升级链任务不在此表。
+    QHash<qint64, OpeningSnapshot> m_openingSnapshots;
 };
 
 #endif // TASKMANAGER_H

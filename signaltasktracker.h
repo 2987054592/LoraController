@@ -174,6 +174,20 @@ public:
                 this, &SignalTaskTracker::onTaskFailed);
     }
 
+public slots:
+    // 温和断链（停止按钮温和语义，2026-12-23 §16.4 拍板 B）：
+    // 全登记条目（探测/正式组/控守）打 CreateDown → 等在跑任务自然收尾转 Shutdown，
+    // 收尾不再续派。不杀任务（对齐 New remove() 只打标记）。
+    void requestGracefulStop()
+    {
+        for (auto &e : m_signals) {
+            e.state = TrackState::CreateDown;
+        }
+        for (auto &g : m_guards) {
+            g.state = TrackState::CreateDown;
+        }
+    }
+
 private slots:
     void onHitReceived(const HitSummary &hit)
     {
@@ -225,9 +239,10 @@ private slots:
             e.sf = hit.sf;
             const qint64 probeId = dispatchProbe(e);
             if (probeId == 0) {
-                return;   // 无弹性芯片：留在计数态，后续命中重试（资源模型后置 §5.5）
+                return;   // 无弹性芯片：不回写 m_signals（等同扫码命中只计数），后续命中重试。
+                          // 派发成功才落表 → 表内条目唯一生命周期为 Created→CreateDown→Shutdown
             }
-            e.phase = SignalPhase::ProbeDispatched;
+            e.state = TrackState::Created;
             e.probeTaskId = probeId;
             m_signals.insert(skey, e);
             m_taskOwner.insert(probeId, skey);
@@ -308,21 +323,23 @@ private slots:
     }
 
 private:
-    /* 单信号升级状态机（对齐 New 后简化）：ScanCounting → ProbeDispatched →
-     * FormalRunning（收尾即重建下一轮）；控守由 m_guards 去重表承载
-     * （GuardRunning 语义）。P2.12 原拍板的 WaitFormalConfirm/lockedCr 已删——
-     * New 不锁 CR（见上方类注释）。 */
-    enum class SignalPhase {
-        ScanCounting = 0,     // 计数中（等第一阈值）
-        ProbeDispatched,      // CR 探测任务已派发
-        FormalRunning         // 正式重点扫描运行中（确认数据进入第二阈值计数）
+    /* 单信号升级状态机（对齐 New Tracker：TaskAdded→Created→CreateDown→Shutdown，
+     * 2026-12-23 §16.4 第一步落盘，覆盖 SignalPhase 隐式三态）：
+     *   Created    任务运行中（探测单任务 / 正式组多实例 / 控守）
+     *   CreateDown 温和停止已请求：等待自然收尾，收尾转 Shutdown（断链不续派）
+     *   Shutdown   终态：收尾完成，永不续派
+     * 运行阶段判别：probeTaskId!=0 ⇒ 探测运行；formalPending>0 ⇒ 正式组运行。 */
+    enum class TrackState {
+        Created = 0,
+        CreateDown,
+        Shutdown
     };
 
     struct SignalEntry {
         quint32 freqHz = 0;
         quint8 bw = 0;              // 触发命中快照（派发组装 req.bw 用；非身份）
         quint8 sf = 0;
-        SignalPhase phase = SignalPhase::ScanCounting;
+        TrackState state = TrackState::Created;
         qint64 probeTaskId = 0;
         // A 方案（P2.10 差异#1 / §14.3-A，多芯片分摊）：正式重点扫描一轮拆成
         // 多个子任务，组记账只留"剩余未收尾数"（0=本轮已结束）；
@@ -333,6 +350,7 @@ private:
     struct GuardContext {           // 控守去重条目：已组装的固定参数（重派时重取弹性芯片）
         qint64 taskId = 0;
         RxTaskRequest req;
+        TrackState state = TrackState::Created;
     };
 
     // 会话级阈值快照（开场装载，停止即失效）
@@ -529,13 +547,23 @@ private:
         }
         SignalEntry &e = sit.value();
 
+        // —— 温和停止 / 已断链：自然收尾 → 终态 Shutdown，不续派。
+        //    （CreateDown 在 requestGracefulStop 已打；Shutdown 是同一信号
+        //     其余兄弟子任务再次收尾时的幂等收敛）——
+        if (e.state == TrackState::CreateDown
+                || e.state == TrackState::Shutdown) {
+            e.state = TrackState::Shutdown;
+            m_taskOwner.erase(it);
+            return;
+        }
+
         // —— 探测任务收尾：无论命中与否都派正式（对齐 New：探测是 MonitorScan 的
         //    beforeSubMission，跑完接正式遍历；APQLoraManager.cpp:833 一轮建一轮）——
         if (e.probeTaskId != 0 && e.probeTaskId == taskId) {
             m_taskOwner.erase(it);
             e.probeTaskId = 0;
             if (!ok) {
-                m_signals.erase(sit);      // 探测失败/超时 → 回退 ScanCounting（出口①）
+                m_signals.erase(sit);      // 探测失败/超时 → 回退计数态（出口①）
                 return;
             }
             const QList<qint64> formals = dispatchFormal(e);
@@ -543,7 +571,7 @@ private:
                 m_signals.erase(sit);      // 无弹性芯片/矩阵异常 → 回退（出口②，后续命中重触发）
                 return;
             }
-            e.phase = SignalPhase::FormalRunning;
+            e.state = TrackState::Created;
             e.formalPending = formals.size();
             for (qint64 id : formals) {
                 m_taskOwner.insert(id, skey);
@@ -554,7 +582,7 @@ private:
         // —— 正式重点扫描收尾：组内任一子任务完成先减计数，只有最后一个
         //    才决定"重建下一轮"或"整组回退"（对齐 New APQLoraManager.cpp:831-833，
         //    不回退、不等下一次扫描命中）——
-        if (e.phase == SignalPhase::FormalRunning && e.formalPending > 0) {
+        if (e.formalPending > 0) {
             m_taskOwner.erase(it);
             if (!ok) {
                 m_signals.erase(sit);      // 组内任一失败 → 整组回退（出口③）；
@@ -579,9 +607,14 @@ private:
 
     void rebuildAfterDone(qint64 taskId)
     {
-        // —— 控守收尾 → 重建重派（对齐 New APQLoraManager.cpp:849-850，持续控守）——
+        // —— 控守收尾 → 重建重派（对齐 New APQLoraManager.cpp:849-850，持续控守）；
+        //    温和停止（CreateDown/Shutdown）→ 断链不重派，收敛终态 ——
         for (auto it = m_guards.begin(); it != m_guards.end(); ++it) {
             if (it.value().taskId == taskId) {
+                if (it.value().state != TrackState::Created) {
+                    it.value().state = TrackState::Shutdown;   // 终态：不再续派
+                    return;
+                }
                 RxLaunch launch;
                 launch.req = it.value().req;
                 launch.candidates = elasticChips();

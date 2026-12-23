@@ -52,6 +52,11 @@ AppManager::AppManager(QObject *parent)
     m_signalTracker = new SignalTaskTracker(m_appService, m_taskManager,
                                             m_dataService->paramSource(),
                                             m_dataService, this);
+
+    // 温和停止接线（§16.4 拍板 B）：UI 停止 → TaskManager::stopSession 发断链信号 →
+    // tracker 全登记条目打 CreateDown，自然收尾后不再续派（不杀任务）。
+    connect(m_taskManager, &TaskManager::sessionGracefulStop,
+            m_signalTracker, &SignalTaskTracker::requestGracefulStop);
 }
 
 AppManager::~AppManager() = default;

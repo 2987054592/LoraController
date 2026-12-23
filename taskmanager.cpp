@@ -147,6 +147,7 @@ void TaskManager::beginSessionIfNeeded()
         return;
     }
 
+    m_gracefulStop = false;   // 新会话重置温和停止闸（上一会话闸不泄漏到下一会话）
     m_session = TaskSession{};
     m_session.id = ++m_nextSessionId;
     m_session.startedMs = nowMs();
@@ -157,6 +158,7 @@ void TaskManager::beginSessionIfNeeded()
 
 void TaskManager::beginSession(const TaskTemplate &tpl)
 {
+    m_gracefulStop = false;   // 新会话重置温和停止闸（上一会话闸不泄漏到下一会话）
     m_session = TaskSession{};
     m_session.id = ++m_nextSessionId;
     m_session.templateId = tpl.id;
@@ -189,6 +191,8 @@ void TaskManager::endSession(int status)
     m_templateScanChips.clear();   // 会话级登记范围随驻守清账
     m_sessionScanPool.clear();   // 会话级候选池快照随驻守清账
     m_sessionMinCad = 1;
+    m_openingSnapshots.clear();   // 开局任务重建快照随会话清账（结构上无泄漏，显式清一根）
+    m_gracefulStop = false;   // 停止闸随会话归位：新会话从 beginSession 重新立闸
 
     m_session.active = false;
     m_session.endedMs = nowMs();
@@ -262,6 +266,34 @@ qint64 TaskManager::submitGuard(const RxLaunch &launch)
     return id;
 }
 
+qint64 TaskManager::submitGuard(const RxLaunch &launch, const MonitorScanPlan &plan)
+{
+    if (launch.candidates.isEmpty()) {
+        return 0;
+    }
+
+    // 同测点归并 plan 保真重提：GuardTask 双参构造直接逐组合遍历（不退化展开）。
+    const qint64 id = addTask(std::make_unique<GuardTask>(launch, plan));
+    beginSessionIfNeeded();
+    emit taskQueued(id, static_cast<int>(TaskType::Guard));
+    m_dispatcher->enqueue(id);
+    return id;
+}
+
+qint64 TaskManager::resubmitOpening(const OpeningSnapshot &snap)
+{
+    switch (snap.type) {
+    case TaskType::Scan:
+        return submitScan(snap.scan);
+    case TaskType::MonitorScan:
+        return submitMonitorScan(snap.monitor.launch, snap.monitor.plan);
+    case TaskType::Guard:
+        return submitGuard(snap.guard.launch, snap.guard.plan);
+    default:
+        return 0;   // Tx/Unknown 无开局任务快照
+    }
+}
+
 qint64 TaskManager::submitTx(const TxLaunch &launch)
 {
     if (launch.candidates.isEmpty()) {
@@ -329,6 +361,8 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
 
     for (const ScanLaunch &launch : launches) {
         const qint64 id = addTask(std::make_unique<ScanTask>(launch));
+        // 开局快照登记：自然收尾 → resubmitOpening 原样重建（永动扫描）
+        m_openingSnapshots.insert(id, OpeningSnapshot{TaskType::Scan, launch, {}, {}});
         emit taskQueued(id, static_cast<int>(TaskType::Scan));
         m_dispatcher->enqueue(id);
     }
@@ -359,6 +393,11 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
 
     for (const GuardLaunch &item : guardItems) {
         const qint64 id = addTask(std::make_unique<GuardTask>(item.launch, item.plan));
+        // 开局快照登记：有限轮（execTimes>0）→ 自然收尾后重建循环（补 T4 轮转）；
+        // 常驻（execTimes=0）任务自身无限跑、永不自然收尾，不登记（无重建需求）。
+        if (item.plan.execTimes != 0) {
+            m_openingSnapshots.insert(id, OpeningSnapshot{TaskType::Guard, {}, {}, item});
+        }
         emit taskQueued(id, static_cast<int>(TaskType::Guard));
         m_dispatcher->enqueue(id);
     }
@@ -393,6 +432,12 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
     // 任务内 advance() 续跑由 finishTask 既有 MonitorScanTask 分支驱动，调度器零改动。
     for (const MonitorScanLaunch &item : scanItems) {
         const qint64 id = addTask(std::make_unique<MonitorScanTask>(item.launch, item.plan));
+        // 开局快照登记：CR 探测（isCrProbe，historyType=0 前置确认）只在开局一次性跑，
+        // 跑完不重建（对齐 New 首探记忆化）；正式归并 plan 登记 → 整轮收尾后重建
+        // 下一轮（§16.4 拍板 2.B：对齐 New exec_cnt_max=3 永动监测语义）。
+        if (!item.plan.isCrProbe) {
+            m_openingSnapshots.insert(id, OpeningSnapshot{TaskType::MonitorScan, {}, item, {}});
+        }
         emit taskQueued(id, static_cast<int>(TaskType::MonitorScan));
         m_dispatcher->enqueue(id);
     }
@@ -409,8 +454,39 @@ void TaskManager::stopSession()
     if (!m_session.active) {
         return;
     }
-    stopAll();
-    endSession(static_cast<int>(TaskState::Cancelled));
+
+    // 温和停止（§16.4 拍板 B）：断链不杀任务。
+    // ① 置位重建闸：此后开局任务收尾一律不再重建。
+    m_gracefulStop = true;
+    // ② 通知升级链：SignalTaskTracker 全登记条目 → CreateDown，自然收尾后不续派。
+    emit sessionGracefulStop();
+
+    // ③ 只物理停"不会自然结束"的任务：常驻 Guard（execTimes=0）、Tx（无收尾轮次）。
+    //    有限任务（扫描/归并监测/有限轮控守）不打扰，自然跑完 → finishTask 断链
+    //    → endSessionIfIdle 在全空后统一收场。
+    QList<qint64> toStop;
+    for (const auto &entry : m_tasks) {
+        AbstractTask *task = entry.second.get();
+        if (!task) {
+            continue;
+        }
+        if (task->type() == TaskType::Tx) {
+            toStop.append(entry.first);   // Tx 有界速发但可能瞬时完成：保守物理停
+            continue;
+        }
+        if (task->type() == TaskType::Guard) {
+            const auto *g = dynamic_cast<const GuardTask *>(task);
+            if (g && g->request().execTimes == 0) {
+                toStop.append(entry.first);   // 常驻控守：不物理停永不结束
+            }
+        }
+    }
+    for (qint64 id : toStop) {
+        stopTask(id);
+    }
+
+    // ④ 收敛：常驻停完且已无其它在跑 → 立即收会话；否则等有限任务自然收尾触发。
+    endSessionIfIdle();
 }
 
 qint64 TaskManager::currentTemplateId() const
@@ -728,6 +804,22 @@ void TaskManager::finishTask(qint64 taskId, TaskState state,
         emit taskDone(taskId, deviceId, chip, hits);
     } else {
         emit taskFailed(taskId, deviceId, chip, errorCode);
+    }
+
+    // 开局续派（§16.4 第二步）：自然完成 + 会话活跃 + 未温和停止 → 按快照重建同一任务。
+    // 快照命中才算开局任务（Scan/归并监测/有限轮控守）；升级链任务不在快照表（tracker 自管）。
+    // 失败/超时/取消/温和停止 → 快照即弃（不自动拉起，对齐 New 异常不续派）。
+    if (!m_gracefulStop && m_session.active
+            && state == TaskState::Finished) {
+        const auto oit = m_openingSnapshots.find(taskId);
+        if (oit != m_openingSnapshots.end()) {
+            const OpeningSnapshot snap = oit.value();   // 先复制：resubmit 期间 erase 哈希迭代器
+            m_openingSnapshots.erase(oit);
+            const qint64 newId = resubmitOpening(snap);
+            if (newId != 0) {
+                m_openingSnapshots.insert(newId, snap); // 新任务继续登记（永动链）
+            }
+        }
     }
 
     if (wasRunning) {

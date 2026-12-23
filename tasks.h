@@ -160,7 +160,8 @@ public:
     {
         if (m_plan.steps.isEmpty()) {
             m_plan.steps.append(MonitorScanStep{1, m_req.iq, m_req.crc,
-                                                m_req.pktLen ? m_req.pktLen : 255});
+                                                m_req.pktLen ? m_req.pktLen
+                                                             : quint8(255)});
         }
         m_req.cr       = m_plan.steps.first().cr;
         m_req.iq       = m_plan.steps.first().iq;
