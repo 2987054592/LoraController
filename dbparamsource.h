@@ -3,6 +3,7 @@
 
 #include <QList>
 #include <QMap>
+#include <QSet>
 
 #include "itaskparamsource.h"
 #include "scancoverage.h"
@@ -117,6 +118,7 @@ public:
         const QList<TemplateMonitorItem> items = m_ts->loadMonitorItems(templateId, false);
 
         // ---- 扫描导入（historyType==0）：CAD-only 全遍历（pollParam kind=2）----
+        QSet<QString> probedKeys;   // 已派过 CR 探测的测点（freqHz|sf|bw），差异 #B 首探记忆化
         for (const TemplateMonitorItem &it : items) {
             if (it.historyType != 0)
                 continue;   // 参数已知条目走下方归并分支（固定参数监测）
@@ -128,6 +130,20 @@ public:
             hit.freqHz = it.freqHz;
             hit.sf     = it.sf;
             hit.bw     = it.bw;
+
+            // 首探记忆化（对齐 New monitorScanCnt==0，差异 #B）：同 (freqHz,sf,bw)
+            // 只在第一次进入时先派一次 CR 探测（复用 crProbePlan，isCrProbe=true），
+            // 探测结果不收缩正式遍历矩阵，仅增诊断记录；后续同测点条目不再重复探测。
+            const QString probeKey = QStringLiteral("%1|%2|%3")
+                .arg(it.freqHz).arg(it.sf).arg(it.bw);
+            if (!probedKeys.contains(probeKey)) {
+                probedKeys.insert(probeKey);
+                MonitorScanLaunch probe;
+                probe.launch = itemToLaunch(it, sw);          // 身份参数 freq/sf/bw/ldro 取条目
+                probe.plan   = crProbePlan(templateId, hit);  // CR1..CR4 各试一次（isCrProbe=true）
+                out.append(probe);
+            }
+
             MonitorScanLaunch item;
             item.launch = itemToLaunch(it, sw);          // 身份参数 freq/sf/bw/ldro 取条目
             item.plan   = monitorScanPlan(templateId, hit);  // 组合表：CR×IQ×CRC×size 笛卡尔积
@@ -154,7 +170,7 @@ public:
                 m.launch         = itemToLaunch(it, sw);
                 m.plan.syncWord  = sw;
                 m.plan.header    = it.header ? 1 : 0;  // 与固件口径一致（0=显式 1=隐式）
-                m.plan.execTimes = 1;                   // 已知参数条目固定监测：单轮（等价原 execTimes=1）
+                m.plan.execTimes = 3;                   // 对齐 New exec_cnt_max=3（每组合收包数）
             }
             const quint8 iq  = it.iqReverse ? 1 : 0;
             const quint8 crc = it.crcEnable ? 1 : 0;

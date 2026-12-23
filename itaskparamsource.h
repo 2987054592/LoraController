@@ -62,7 +62,7 @@ public:
     virtual TaskTemplate loadTemplate(qint64 templateId) = 0;
     // 各类任务的参数装载；返回空列表 = 该类无条目可下。
     virtual QList<ScanLaunch> scanLaunches(qint64 templateId) = 0;          // is_enable=1 条目
-    virtual QList<MonitorScanLaunch> monitorScanLaunches(qint64 templateId) = 0;   // 全部条目：historyType==0→pollParam 全遍历；≠0→测点归并 plan
+    virtual QList<MonitorScanLaunch> monitorScanLaunches(qint64 templateId) = 0;   // 全部条目：historyType==0→首探+全遍历（同测点仅首条前置 CR 探测）；≠0→测点归并 plan
     virtual QList<RxLaunch>   guardLaunches(qint64 templateId) = 0;         // is_enable=1 条目（固定参数）
     virtual QList<TxLaunch>   txLaunches(qint64 templateId) = 0;            // 发射（扩展）
 
