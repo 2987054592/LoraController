@@ -376,10 +376,9 @@ bool AppService::startTemplate(ITaskParamSource *src, qint64 templateId,
         return true;
     }
     case TemplateType::Primary: {
-        // 重点扫描条目按 cr 位图分流：多位 → MonitorScanTask（CAD-only，pollParam 组合表遍历），单位 → MonitorTask（固定）
+        // 重点检测全部条目统一 → MonitorScanTask（参数源已按 historyType 分流 + 测点归并 plan）
         QList<MonitorScanLaunch> scanItems = src->monitorScanLaunches(templateId);
-        QList<RxLaunch> monitorItems = src->monitorLaunches(templateId);
-        if (scanItems.isEmpty() && monitorItems.isEmpty()) {
+        if (scanItems.isEmpty()) {
             return fail(QStringLiteral("模板没有启用的重点扫描/监测条目"));
         }
         QList<ChipRef> all;
@@ -389,16 +388,10 @@ bool AppService::startTemplate(ITaskParamSource *src, qint64 templateId,
             }
             all.append(item.launch.candidates);
         }
-        for (RxLaunch &l : monitorItems) {
-            if (l.candidates.isEmpty()) {
-                l.candidates = candidates;
-            }
-            all.append(l.candidates);
-        }
         if (const QString err = checkCandidatesOnline(all, m_devices); !err.isEmpty()) {
             return fail(err);
         }
-        if (!m_tasks->startTemplate(tpl, scanItems, monitorItems)) {
+        if (!m_tasks->startTemplate(tpl, scanItems)) {
             return fail(QStringLiteral("启动失败：已有会话在运行或无有效任务"));
         }
         return true;

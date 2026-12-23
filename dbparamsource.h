@@ -2,6 +2,7 @@
 #define DBPARAMSOURCE_H
 
 #include <QList>
+#include <QMap>
 
 #include "itaskparamsource.h"
 #include "scancoverage.h"
@@ -98,17 +99,28 @@ public:
         return out;
     }
 
-    // 场景 2：重点扫描条目中 cr 位图含多个 CR → MonitorScanTask（任务内逐个 CR 遍历确认）。
+    // 场景 2：重点检测模板全部启用条目 → MonitorScanTask（一测点一任务，任务内 plan 遍历）。
+    // 按 historyType 分流（对齐 New startPrimaryTemplate 的 historyType==0 判据）：
+    //   historyType==0（扫描导入，RX 未确认）→ CAD-only 未知参数，按模板 pollParam 四维矩阵全遍历
+    //     （kind=2 展开规则，与升级链（扫描命中→重点扫描）遍历规则一致，复用 monitorScanPlan()；
+    //      忽略条目自带 cr/iq/crc/size）；
+    //   historyType!=0（-1 手工添加 / 1 重点导入 / 2 控守导入 / 3 扫描命中导入，参数由条目自带）
+    //     → 同测点条目归并成一张 plan：steps = 各条目 cr 位图全部位 × size 区间逐长度展开（去重），
+    //       iq/crc/header/ldro 取条目，一个任务按 steps 遍历完成
+    //       ——替代原 C 差分展开（itemToLaunches 按长度拆成 N 个 MonitorTask）。
     QList<MonitorScanLaunch> monitorScanLaunches(qint64 templateId) override
     {
         QList<MonitorScanLaunch> out;
         if (!m_ts)
             return out;
         const quint16 sw = templateSyncWord(templateId);
-        for (const TemplateMonitorItem &it : m_ts->loadMonitorItems(templateId, false)) {
-            if (bitCount(it.crMask) <= 1)
-                continue;   // 单一 CR 的条目走 monitorLaunches（固定参数监测）
-            // CAD-only（cr 位图多位，RX 未确认）：未知参数（CR/数据长度/IQ翻转/CRC开关）
+        const QList<TemplateMonitorItem> items = m_ts->loadMonitorItems(templateId, false);
+
+        // ---- 扫描导入（historyType==0）：CAD-only 全遍历（pollParam kind=2）----
+        for (const TemplateMonitorItem &it : items) {
+            if (it.historyType != 0)
+                continue;   // 参数已知条目走下方归并分支（固定参数监测）
+            // CAD-only（historyType==0 扫描导入，RX 未确认）：未知参数（CR/数据长度/IQ翻转/CRC开关）
             // 按模板 pollParam 四维矩阵全遍历——复用 monitorScanPlan(kind=2) 展开规则，
             // 与升级链（扫描命中→重点扫描）遍历规则完全一致。
             HitSummary hit;                 // kind=2：CAD 检出但 RX 超时 → 位图全展开
@@ -121,24 +133,49 @@ public:
             item.plan   = monitorScanPlan(templateId, hit);  // 组合表：CR×IQ×CRC×size 笛卡尔积
             out.append(item);
         }
-        return out;
-    }
 
-    // 场景 2b：cr 位图只有一位 → MonitorTask（固定参数监测，不遍历）。
-    QList<RxLaunch> monitorLaunches(qint64 templateId) override
-    {
-        QList<RxLaunch> out;
-        if (!m_ts)
-            return out;
-        const quint16 sw = templateSyncWord(templateId);
-        for (const TemplateMonitorItem &it : m_ts->loadMonitorItems(templateId, false)) {
-            if (bitCount(it.crMask) != 1)
+        // ---- 参数已知（historyType!=0）：同测点条目归并成一张 plan，一个 MonitorScanTask 遍历 ----
+        QMap<QString, MonitorScanLaunch> merged;   // 测点键 → launch + 累积 plan（组有序）
+        for (const TemplateMonitorItem &it : items) {
+            if (it.historyType == 0)
                 continue;
-            const QList<RxLaunch> launches = itemToLaunches(it, sw);
-            for (const RxLaunch &l : launches) {
-                out.append(l);
+            const QList<quint8> crList =
+                maskToValues(it.crMask, QList<quint8>{1, 2, 3, 4});
+            if (crList.isEmpty())
+                continue;                       // 脏数据（无 CR 位）：丢弃
+            // 测点键：同频点/SF/BW/ldro/头 → 同一任务（同步字恒为模板级）
+            const QString key = QStringLiteral("%1|%2|%3|%4|%5")
+                .arg(it.freqHz).arg(it.sf).arg(it.bw).arg(it.ldro).arg(it.header ? 1 : 0);
+            if (!merged.contains(key)) {
+                merged.insert(key, MonitorScanLaunch{});
             }
+            MonitorScanLaunch &m = merged[key];
+            if (m.plan.steps.isEmpty()) {           // 首建：身份参数 + plan 基底
+                m.launch         = itemToLaunch(it, sw);
+                m.plan.syncWord  = sw;
+                m.plan.header    = it.header ? 1 : 0;  // 与固件口径一致（0=显式 1=隐式）
+                m.plan.execTimes = 1;                   // 已知参数条目固定监测：单轮（等价原 execTimes=1）
+            }
+            const quint8 iq  = it.iqReverse ? 1 : 0;
+            const quint8 crc = it.crcEnable ? 1 : 0;
+            for (quint8 cr : crList)
+                for (quint8 size : sizeRangeToList(it.size, it.sizeMax)) {
+                    const MonitorScanStep st{cr, iq, crc, size};
+                    bool dup = false;
+                    for (const MonitorScanStep &x : m.plan.steps) {
+                        if (x.cr == st.cr && x.iq == st.iq
+                         && x.crc == st.crc && x.pktLen == st.pktLen) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup)
+                        m.plan.steps.append(st);
+                }
         }
+        for (const MonitorScanLaunch &m : merged)
+            out.append(m);
+
         return out;
     }
 
@@ -176,35 +213,26 @@ public:
         return req;
     }
 
-    // 场景 4'：pollParam 按 hit 收缩 → 组合表（MonitorScanTask 用它逐组合下发）。
-    // size 策略：显式头（命中确认 header=0）→ pktLen=255 单值；隐式头但 dataLen>0 →
-    // 锁 dataLen；隐式头且长度未知 → startSize..stopSize 全区间遍历（不收敛）。
+    // 场景 4'：pollParam 全量展开 → 组合表（MonitorScanTask 用它逐组合下发）。
+    // 矩阵只由模板 pollParam 决定：size（最内）× CR × IQ × CRC 笛卡尔积，恒隐性头，
+    // execTimes=5（对齐 New nextMonitorScanPollConfig）。
+    // 不锁 CR（2026-12-21 修订）：命中/探测参数不收缩本矩阵——参数确认后的精确遍历
+    // 由控守链（guardBase+applyHit）承接。hit 仅保留为接口兼容，不再参与展开。
     MonitorScanPlan monitorScanPlan(qint64 templateId, const HitSummary &hit) override
     {
+        Q_UNUSED(hit);                    // 接口兼容保留；全量展开策略下参数不参与计算
         MonitorScanPlan plan;
         const TemplateMonitorScanParam p =
             m_ts ? m_ts->loadMonitorScanParam(templateId) : TemplateMonitorScanParam{};
 
         plan.syncWord  = syncWordFromHeads(p.syncHeads, templateSyncWord(templateId));
         plan.execTimes = 5;                                // exec_cnt_max
-        plan.header    = hit.kind == 1 ? hit.header : 1;   // 默认隐式头（optionalHead=true）
+        plan.header    = 1;                                // 恒隐性头（optionalHead=true，对齐 New）
 
-        const bool explicitHead = (hit.kind == 1 && hit.header == 0);
-        const QList<quint8> sizeList = explicitHead
-            ? QList<quint8>{ 255 }                                    // 显式头：只当上限
-            : (hit.dataLen > 0
-                ? QList<quint8>{ hit.dataLen }                        // 长度已知：锁单值
-                : sizeRangeToList(p.startSize, p.stopSize));          // 隐头未知：全遍历
-
-        const QList<quint8> crList = (hit.kind == 1 && hit.cr != 0)
-            ? QList<quint8>{ hit.cr }
-            : maskToValues(p.crMask, QList<quint8>{1, 2, 3, 4});
-        const QList<quint8> iqList = (hit.kind == 1)
-            ? QList<quint8>{ hit.iq }
-            : maskToValues(p.iqReverseMask, QList<quint8>{0, 1});
-        const QList<quint8> crcList = (hit.kind == 1)
-            ? QList<quint8>{ hit.crc }
-            : maskToValues(p.crcEnableMask, QList<quint8>{0, 1});
+        const QList<quint8> sizeList = sizeRangeToList(p.startSize, p.stopSize);
+        const QList<quint8> crList   = maskToValues(p.crMask, QList<quint8>{1, 2, 3, 4});
+        const QList<quint8> iqList   = maskToValues(p.iqReverseMask, QList<quint8>{0, 1});
+        const QList<quint8> crcList  = maskToValues(p.crcEnableMask, QList<quint8>{0, 1});
 
         for (quint8 crc : crcList)
             for (quint8 iq : iqList)
@@ -219,8 +247,9 @@ public:
     }
 
     // 场景 4''：CR 探测子任务——正式组合遍历前先 CR1..CR4 各试一次。
-    // 探测命中带出 cr → 正式 monitorScanPlan() 把 CR 锁单值（组合 ÷4）；
-    // 探测命中不参与升级计数/参数确认（HitSummary.isCrProbe 上位机侧标记）。
+    // 探测结果不参与升级计数/参数确认（HitSummary.isCrProbe 标记者 tracker 不消费、
+    // SessionRecordBridge 降格 kind=2 落库），也不收缩正式遍历矩阵——
+    // 不锁 CR（2026-12-21 修订，对齐 New nextMonitorScanPollConfig 只读 pollParam.crMask）。
     // 安全默认：隐式头、iq/crc 关闭、pktLen=255 最大包长、每 CR execTimes=1。
     MonitorScanPlan crProbePlan(qint64 templateId, const HitSummary &scanHit) override
     {
@@ -310,16 +339,6 @@ private:
         return out;
     }
 
-    static int bitCount(quint8 mask)
-    {
-        int n = 0;
-        for (int i = 0; i < 8; ++i) {
-            if (mask & (1u << i))
-                ++n;
-        }
-        return n;
-    }
-
     // CR 位图 → 单值 CR（取最低位的 CR 序号 1..4）
     static quint8 firstCr(quint8 crMask)
     {
@@ -372,26 +391,6 @@ private:
         RxLaunch launch;
         launch.req = itemToRequest(it, syncWord);
         return launch;   // candidates 由调用方回填
-    }
-
-    // 长度范围展开：条目表存"起始/终止"两个值，固件 pkt_len 是单值，
-    // 所以一个范围条目在这里展开成多条 launch（每条一个长度）。
-    // 未知长度（0/0）不展开，按最大包长 255 收（与升级基底一致）。
-    static QList<RxLaunch> itemToLaunches(const TemplateMonitorItem &it, quint16 syncWord)
-    {
-        QList<RxLaunch> out;
-        const int sizeMin = int(it.size);
-        const int sizeMax = int(it.sizeMax);
-        if (sizeMin <= 0 || sizeMax <= sizeMin) {
-            out.append(itemToLaunch(it, syncWord));
-            return out;
-        }
-        for (int size = sizeMin; size <= sizeMax; ++size) {
-            RxLaunch launch = itemToLaunch(it, syncWord);
-            launch.req.pktLen = quint8(size);
-            out.append(launch);
-        }
-        return out;
     }
 
     static RxLaunch itemToLaunch(const TemplateGuardItem &it, quint16 execTimes,

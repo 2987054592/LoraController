@@ -46,15 +46,14 @@ public:
     qint64 submitTx(const TxLaunch &launch);
 
     // 开局只按模板类型收一种任务列表：Scan 模板配 ScanLaunch；
-    // Primary → MonitorTask，DMRx → GuardTask（同为 RxLaunch，按 tpl.type 分发）。
+    // Primary → MonitorScanTask，DMRx → GuardTask（同为 RxLaunch，按 tpl.type 分发）。
     // 升级任务（扫描→检测等）不从这里传，由运行时按命中频点派生。
     bool startTemplate(const TaskTemplate &tpl, const QList<ScanLaunch> &launches);
     bool startTemplate(const TaskTemplate &tpl, const QList<RxLaunch> &launches);   // DMRx → GuardTask
-    // Primary 条目化混合下发：scanItems（cr 位图多位 → launch + pollParam 组合表）→ MonitorScanTask，
-    // monitorItems（cr 位图单位）→ MonitorTask，一个会话内两类并存。
+    // Primary 条目化下发：全部条目 → MonitorScanTask（historyType=0 扫描导入 → launch + pollParam 组合表；
+    // historyType!=0 参数已知 → 参数源已按测点归并成一张 plan，一测点一任务遍历），不再分两类任务。
     bool startTemplate(const TaskTemplate &tpl,
-                       const QList<MonitorScanLaunch> &scanItems,
-                       const QList<RxLaunch> &monitorItems);
+                       const QList<MonitorScanLaunch> &scanItems);
     void stopSession();
 
     bool stopTask(qint64 taskId);

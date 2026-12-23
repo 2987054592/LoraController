@@ -35,10 +35,12 @@ inline RxTaskRequest applyHit(RxTaskRequest base, const HitSummary &hit) {
 //
 // 场景（Launch 的 candidates 由调用方回填——来源只给参数，目标由调用方给）：
 //  1. 扫描开局     scanLaunches(templateId)            is_enable=1 的扫描条目 → N 个 ScanLaunch
-//  2. 检测开局     monitorScanLaunches(templateId)     cr 位图多位的条目 → N 组（Launch + pollParam 组合表）
-//     每组 = 一条 CAD-only 条目：身份参数（freq/sf/bw/ldro）取条目，未知参数（CR/IQ/CRC/数据长度）
-//     按模板 pollParam 四维矩阵全遍历（MonitorScanTask 逐组合下发确认）。
-//     （monitorLaunches(templateId)                  cr 位图单位条目 → N 个 MonitorTask 固定参数）
+//     重点监测开局按 historyType 分流（对齐 New startPrimaryTemplate 的 historyType==0 判据）：
+//     historyType==0 条目（扫描导入，RX 未确认）→ 未知参数（CR/IQ/CRC/数据长度）按模板
+//       pollParam 四维矩阵全遍历（MonitorScanTask 逐组合下发确认，忽略条目自带参数）；
+//     historyType!=0 条目（-1 手工添加 / 1 重点导入 / 2 控守导入 / 3 扫描命中导入）
+//       → 同测点归并成一张 plan（cr 位图全部位 × size 区间，iq/crc/header/ldro 取条目，
+//         一测点一 MonitorScanTask 遍历）。
 //  3. 控守开局     guardLaunches(templateId)           is_enable=1 条目 → N 个 GuardTask（crMask 多位时任务内逐 CR 遍历）
 //  4. 扫描→检测升级 monitorScanBase(templateId)    返回模板级基底（sync_word + 安全默认），不查条目
 //  5. 检测→控守升级 guardBase(templateId)          返回模板级基底（sync_word + 无限轮次），不查条目
@@ -60,15 +62,14 @@ public:
     virtual TaskTemplate loadTemplate(qint64 templateId) = 0;
     // 各类任务的参数装载；返回空列表 = 该类无条目可下。
     virtual QList<ScanLaunch> scanLaunches(qint64 templateId) = 0;          // is_enable=1 条目
-    virtual QList<MonitorScanLaunch> monitorScanLaunches(qint64 templateId) = 0;   // cr 位图多位（CAD-only，pollParam 组合表遍历）
-    virtual QList<RxLaunch>   monitorLaunches(qint64 templateId) = 0;       // cr 位图单位（固定参数）
+    virtual QList<MonitorScanLaunch> monitorScanLaunches(qint64 templateId) = 0;   // 全部条目：historyType==0→pollParam 全遍历；≠0→测点归并 plan
     virtual QList<RxLaunch>   guardLaunches(qint64 templateId) = 0;         // is_enable=1 条目（固定参数）
     virtual QList<TxLaunch>   txLaunches(qint64 templateId) = 0;            // 发射（扩展）
 
     // ---- 升级：基底查询（只依赖模板级参数，与命中无关；命中覆盖由调用方 applyHit 统一做）----
     virtual RxTaskRequest monitorScanBase(qint64 templateId) = 0;
-    // 升级组合表：读 pollParam 按 hit 收缩展开（含 syncWord/header/execTimes）。
-    // 显式头→pktLen=255 单值；隐式头且长度已知→锁 dataLen；隐式头未知→区间全遍历。
+    // 升级组合表：按模板 pollParam 全量展开（size×CR×IQ×CRC 笛卡尔积，含 syncWord/header/execTimes），
+    // 恒隐性头；命中/探测参数不收缩矩阵（2026-12-21 不锁 CR 拍板）。hit 仅保留为接口兼容。
     virtual MonitorScanPlan monitorScanPlan(qint64 templateId, const HitSummary &hit) = 0;
     // CR 探测子任务组合表：CR1..CR4 各试一次（各一步、execTimes=1、isCrProbe=true）。
     // 探测结果不锁 CR（2026-12-21 修订对齐 New）：探测命中仅降格 kind=2 落库作诊断，

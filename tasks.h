@@ -139,34 +139,6 @@ private:
     int m_cursor = 0;           // 当前步索引（0..m_plan.steps.size()-1）
 };
 
-// 重点监测任务：参数是单点 RX 配置。
-class MonitorTask : public AbstractTask
-{
-public:
-    explicit MonitorTask(const RxLaunch &launch)
-        : AbstractTask(TaskType::Monitor, launch.candidates), m_req(launch.req)
-    {
-        setTimeoutMs(600000);
-    }
-
-    QString name() const override { return taskTypeName(TaskType::Monitor); }
-
-    bool send(ITaskCommandPort *port,
-              std::function<void(bool, int)> cb) override
-    {
-        m_req.chip = m_target.chip;
-        return port && port->sendMonitor(m_target.deviceId, m_req, std::move(cb));
-    }
-
-    bool stop(ITaskCommandPort *port) const override
-    {
-        return port && port->stop(m_target.deviceId, m_target.chip);
-    }
-
-private:
-    RxTaskRequest m_req;
-};
-
 // 控守任务：单点 RX 配置；execTimes=0 表示无限。
 // crMask 多位 → 任务内逐 CR 遍历确认（与重点扫描同构）：crMask 展开成待试 CR 列表，
 // 每 CR 一次 GUARD_REQ → 等下位机 chipTaskFinished 回报 → finishTask 里 advance 续跑下一 CR；

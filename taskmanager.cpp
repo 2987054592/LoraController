@@ -192,11 +192,16 @@ qint64 TaskManager::submitMonitor(const RxLaunch &launch)
         return 0;   // 控守必须 >0
     }
 
-    const qint64 id = addTask(std::make_unique<MonitorTask>(launch));
-    beginSessionIfNeeded();
-    emit taskQueued(id, static_cast<int>(TaskType::Monitor));
-    m_dispatcher->enqueue(id);
-    return id;
+    // 单步 plan 转投 MonitorScanTask：原 MonitorTask 类已删，固定参数拆成单步组合遍历。
+    MonitorScanPlan plan;
+    plan.syncWord  = launch.req.syncWord;
+    plan.header    = launch.req.header;
+    plan.execTimes = launch.req.execTimes;
+    plan.steps.append(MonitorScanStep{launch.req.cr,
+                                      launch.req.iq,
+                                      launch.req.crc,
+                                      launch.req.pktLen});
+    return submitMonitorScan(launch, plan);
 }
 
 qint64 TaskManager::submitMonitorScan(const RxLaunch &launch, const MonitorScanPlan &plan)
@@ -332,41 +337,29 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
 }
 
 bool TaskManager::startTemplate(const TaskTemplate &tpl,
-                                const QList<MonitorScanLaunch> &scanItems,
-                                const QList<RxLaunch> &monitorItems)
+                                const QList<MonitorScanLaunch> &scanItems)
 {
     if (m_session.active) {
         return false;   // A 方案：同一时间只运行一个模板会话
     }
     if (tpl.type != TemplateType::Primary) {
-        return false;   // 本重载只承载重点检测模板（条目化混合下发）
+        return false;   // 本重载只承载重点检测模板（全部统一 MonitorScanTask 派发）
     }
-    const int total = scanItems.size() + monitorItems.size();
-    Q_UNUSED(total);
     for (const MonitorScanLaunch &item : scanItems) {
         if (item.launch.candidates.isEmpty()) {
-            return false;
-        }
-    }
-    for (const RxLaunch &launch : monitorItems) {
-        if (launch.candidates.isEmpty()) {
             return false;
         }
     }
 
     beginSession(tpl);
 
-    // 条目按 cr 位图分流（模板表 cr 列）：
-    //   scanItems    → MonitorScanTask（CAD-only，launch 身份参数 + pollParam 组合表逐组合确认）
-    //   monitorItems → MonitorTask（cr 位图单位，参数完整固定监测）
+    // 全部条目统一 MonitorScanTask：参数源（monitorScanLaunches）已按 historyType 分流——
+    //   historyType=0（扫描导入，CAD-only）→ launch 身份参数 + pollParam 组合表逐组合确认；
+    //   historyType!=0（参数已知）→ 同测点归并成一张 plan（steps 含全部参数组变体），一测点一任务遍历。
+    // 任务内 advance() 续跑由 finishTask 既有 MonitorScanTask 分支驱动，调度器零改动。
     for (const MonitorScanLaunch &item : scanItems) {
         const qint64 id = addTask(std::make_unique<MonitorScanTask>(item.launch, item.plan));
         emit taskQueued(id, static_cast<int>(TaskType::MonitorScan));
-        m_dispatcher->enqueue(id);
-    }
-    for (const RxLaunch &launch : monitorItems) {
-        const qint64 id = addTask(std::make_unique<MonitorTask>(launch));
-        emit taskQueued(id, static_cast<int>(TaskType::Monitor));
         m_dispatcher->enqueue(id);
     }
 
