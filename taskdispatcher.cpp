@@ -3,6 +3,7 @@
 #include "loradebug.h"
 
 #include <QDateTime>
+#include <QRandomGenerator>
 #include <QTimer>
 
 // 调度诊断：[SCHED] 派发/回队/重试/芯片占用，受 LORA_TASK_DEBUG 总开关控制
@@ -41,24 +42,27 @@ void TaskDispatcher::enqueue(qint64 taskId)
     task->setState(TaskState::Queued);
     task->markEnqueued(nowMs());
 
-    if (!m_queue.contains(taskId)) {
-        m_queue.append(taskId);
-    }
+    placeIntoBucket(taskId, task->effectivePriority(nowMs()));
 
     SD_DBG("入队 id=" << taskId << " type=" << taskTypeName(task->type())
            << " 候选=" << loraChipsText(task->candidates())
-           << " | 队列=" << m_queue.size() << " 忙芯片=" << m_busyChips.size());
+           << " | 队列=" << m_queueCount << " 忙芯片=" << m_busyChips.size());
     emit queueChanged();
     dispatch();
 }
 
 bool TaskDispatcher::cancel(qint64 taskId)
 {
-    const int index = m_queue.indexOf(taskId);
-    if (index < 0) {
+    const int pri = m_taskBucket.value(taskId, -1);
+    if (pri < 0) {
         return false;
     }
-    m_queue.removeAt(index);
+    m_buckets[pri].removeAll(taskId);
+    m_taskBucket.remove(taskId);
+    --m_queueCount;
+    if (m_buckets[pri].isEmpty()) {
+        m_nonEmptyMask.reset(pri);
+    }
     emit queueChanged();
     return true;
 }
@@ -66,25 +70,38 @@ bool TaskDispatcher::cancel(qint64 taskId)
 QList<qint64> TaskDispatcher::cancelDevice(quint8 deviceId)
 {
     QList<qint64> ids;
-    for (int i = m_queue.size() - 1; i >= 0; --i) {
-        AbstractTask *task = m_context->taskById(m_queue.at(i));
-        if (!task) {
-            ids.append(m_queue.takeAt(i));   // 任务已失效，一并清出队列
-            continue;
-        }
-        // 候选可跨设备：掉线设备的芯片本来就会被 firstFreeChip 跳过，
-        // 所以掉线时只把它从候选里剔除，任务继续留在队列等待；
-        // 候选被剔光、任务已无目标可选时，才真正取消。
-        QList<ChipRef> pruned;
-        for (const ChipRef &ref : task->candidates()) {
-            if (ref.deviceId != deviceId) {
-                pruned.append(ref);
+    for (int pri = 0; pri < kPriorityBucketCount; ++pri) {
+        QList<qint64> &bucket = m_buckets[pri];
+        for (int i = bucket.size() - 1; i >= 0; --i) {
+            const qint64 taskId = bucket.at(i);
+            AbstractTask *task = m_context->taskById(taskId);
+            if (!task) {
+                bucket.removeAt(i);   // 任务已失效，一并清出队列
+                m_taskBucket.remove(taskId);
+                --m_queueCount;
+                ids.append(taskId);
+                continue;
+            }
+            // 候选可跨设备：掉线设备的芯片本来就会被 firstFreeChip 跳过，
+            // 所以掉线时只把它从候选里剔除，任务继续留在队列等待；
+            // 候选被剔光、任务已无目标可选时，才真正取消。
+            QList<ChipRef> pruned;
+            for (const ChipRef &ref : task->candidates()) {
+                if (ref.deviceId != deviceId) {
+                    pruned.append(ref);
+                }
+            }
+            if (pruned.isEmpty()) {
+                bucket.removeAt(i);
+                m_taskBucket.remove(taskId);
+                --m_queueCount;
+                ids.append(taskId);
+            } else {
+                task->setCandidates(pruned);
             }
         }
-        if (pruned.isEmpty()) {
-            ids.append(m_queue.takeAt(i));
-        } else {
-            task->setCandidates(pruned);
+        if (bucket.isEmpty()) {
+            m_nonEmptyMask.reset(pri);
         }
     }
     if (!ids.isEmpty()) {
@@ -95,7 +112,12 @@ QList<qint64> TaskDispatcher::cancelDevice(quint8 deviceId)
 
 void TaskDispatcher::clear()
 {
-    m_queue.clear();
+    for (auto &bucket : m_buckets) {
+        bucket.clear();
+    }
+    m_nonEmptyMask.reset();
+    m_taskBucket.clear();
+    m_queueCount = 0;
     m_busyChips.clear();
     emit queueChanged();
 }
@@ -104,23 +126,13 @@ void TaskDispatcher::markChipIdle(quint8 deviceId, quint8 chip)
 {
     m_busyChips.remove(taskChipKey(deviceId, chip));
     SD_DBG("芯片空闲 d" << static_cast<int>(deviceId) << "/c" << static_cast<int>(chip)
-           << " | 忙芯片剩=" << m_busyChips.size() << " 队列=" << m_queue.size());
+           << " | 忙芯片剩=" << m_busyChips.size() << " 队列=" << m_queueCount);
     dispatch();
 }
 
 bool TaskDispatcher::isChipBusy(quint8 deviceId, quint8 chip) const
 {
     return m_busyChips.contains(taskChipKey(deviceId, chip));
-}
-
-void TaskDispatcher::pruneInvalid()
-{
-    for (int i = m_queue.size() - 1; i >= 0; --i) {
-        AbstractTask *task = m_context->taskById(m_queue.at(i));
-        if (!task || task->state() != TaskState::Queued) {
-            m_queue.removeAt(i);
-        }
-    }
 }
 
 bool TaskDispatcher::firstFreeChip(const AbstractTask *task, ChipRef *out) const
@@ -158,40 +170,91 @@ bool TaskDispatcher::firstFreeChip(const AbstractTask *task, ChipRef *out) const
     return false;
 }
 
-int TaskDispatcher::pickBestIndex(qint64 now) const
+void TaskDispatcher::placeIntoBucket(qint64 taskId, int priority)
 {
-    int best = -1;
-    int bestPriority = -1;
-    qint64 bestEnqueue = 0;
-    qint64 bestId = 0;
+    // 幂等：已在桶中不作重复入队（enqueue/scheduleRetry 可能撞上已在桶里的任务）。
+    if (m_taskBucket.contains(taskId)) {
+        return;
+    }
+    const int pri = qBound(0, priority, kPriorityBucketCount - 1);
+    m_buckets[pri].append(taskId);
+    m_taskBucket.insert(taskId, pri);
+    ++m_queueCount;
+    m_nonEmptyMask.set(pri);
+}
 
-    for (int i = 0; i < m_queue.size(); ++i) {
-        AbstractTask *task = m_context->taskById(m_queue.at(i));
-        if (!task) {
+qint64 TaskDispatcher::popNext(qint64 nowMs)
+{
+    for (int pri = kPriorityBucketCount - 1; pri >= 0; --pri) {
+        if (!m_nonEmptyMask.test(pri)) {
             continue;
         }
-        if (task->notBeforeMs() > now) {
-            continue;
+        QList<qint64> &bucket = m_buckets[pri];
+        for (int i = 0; i < bucket.size(); ++i) {
+            const qint64 taskId = bucket.at(i);
+            AbstractTask *task = m_context->taskById(taskId);
+            if (!task || task->state() != TaskState::Queued) {
+                // 任务已失效/不在排队态：顺手清出桶。
+                bucket.removeAt(i);
+                m_taskBucket.remove(taskId);
+                --m_queueCount;
+                --i;
+                continue;
+            }
+            // 退避时间窗未到：跳过不弹，留在桶内经老化/时间推移后重试。
+            if (task->notBeforeMs() > nowMs) {
+                continue;
+            }
+            // 候选全忙/全禁/全离线：跳过不弹，全忙不算失败（对齐 New
+            // popHighestPriorityNodeLocked 的 hasCompatibleAvailableWorker 语义）。
+            if (!firstFreeChip(task, nullptr)) {
+                continue;
+            }
+            // 弹桶：区内按入队序（桶尾追加、桶头先弹）天然满足 FIFO。
+            bucket.removeAt(i);
+            m_taskBucket.remove(taskId);
+            --m_queueCount;
+            if (bucket.isEmpty()) {
+                m_nonEmptyMask.reset(pri);
+            }
+            return taskId;
         }
-        // 设备在线已在 firstFreeChip 内按候选逐个判断，这里不重复检查。
-        if (!firstFreeChip(task, nullptr)) {
-            continue;   // 候选全忙/全禁/全离线：留在队列等后续机会
-        }
-
-        const int priority = task->effectivePriority(now);
-        const bool better = (best < 0)
-                || (priority > bestPriority)
-                || (priority == bestPriority && task->enqueueMs() < bestEnqueue)
-                || (priority == bestPriority && task->enqueueMs() == bestEnqueue
-                    && task->id() < bestId);
-        if (better) {
-            best = i;
-            bestPriority = priority;
-            bestEnqueue = task->enqueueMs();
-            bestId = task->id();
+        if (bucket.isEmpty()) {
+            m_nonEmptyMask.reset(pri);
         }
     }
-    return best;
+    return 0;
+}
+
+void TaskDispatcher::rebalanceBuckets(qint64 nowMs)
+{
+    for (int pri = 0; pri < kPriorityBucketCount; ++pri) {
+        if (!m_nonEmptyMask.test(pri)) {
+            continue;
+        }
+        QList<qint64> &bucket = m_buckets[pri];
+        for (int i = bucket.size() - 1; i >= 0; --i) {
+            const qint64 taskId = bucket.at(i);
+            AbstractTask *task = m_context->taskById(taskId);
+            if (!task || task->state() != TaskState::Queued) {
+                bucket.removeAt(i);
+                m_taskBucket.remove(taskId);
+                --m_queueCount;
+                continue;
+            }
+            const int eff = task->effectivePriority(nowMs);
+            if (eff != pri) {
+                // 老化让有效优先级上移：摘出再入新桶；placeIntoBucket 会补回计数。
+                bucket.removeAt(i);
+                m_taskBucket.remove(taskId);
+                --m_queueCount;
+                placeIntoBucket(taskId, eff);
+            }
+        }
+        if (bucket.isEmpty()) {
+            m_nonEmptyMask.reset(pri);
+        }
+    }
 }
 
 void TaskDispatcher::dispatch()
@@ -201,30 +264,33 @@ void TaskDispatcher::dispatch()
     }
     m_dispatching = true;
 
-    pruneInvalid();
+    const qint64 now = nowMs();
+    rebalanceBuckets(now);
 
     int budget = 16;
     while (budget-- > 0) {
-        const int index = pickBestIndex(nowMs());
-        if (index < 0) {
+        const qint64 taskId = popNext(now);
+        if (taskId == 0) {
             break;
         }
 
-        const qint64 taskId = m_queue.takeAt(index);
         AbstractTask *task = m_context->taskById(taskId);
         if (!task) {
-            continue;
+            continue;   // popNext 已顺手清失效，此处仅防御
         }
 
         ChipRef chosen;
         if (!firstFreeChip(task, &chosen)) {
-            // 候选全忙/全禁/全离线：原优先级回队，等资源空出来再试。
+            // 出桶后状态突变（弹桶校验通过、到真实下发间资源被占）：原优先级回队，
+            // 不降级不退避（全忙不算失败）；此处原为 break，会终止本轮剩余派发预算，
+            // 后续任务要等下一个 200ms tick 才被调度——改 continue 只回队当前任务，
+            // 本轮继续派发其它有资源任务（budget=16 兜底，不会死循环）。
             SD_DBG("等待 id=" << taskId << " type=" << taskTypeName(task->type())
                    << " 候选全忙/禁/离线=" << loraChipsText(task->candidates())
-                   << " 有效优先级=" << task->effectivePriority(nowMs())
-                   << " | 队列=" << m_queue.size() << " 忙芯片=" << m_busyChips.size());
-            m_queue.insert(qMin(index, m_queue.size()), taskId);
-            break;
+                   << " 有效优先级=" << task->effectivePriority(now)
+                   << " | 队列=" << m_queueCount << " 忙芯片=" << m_busyChips.size());
+            placeIntoBucket(taskId, task->effectivePriority(now));
+            continue;
         }
 
         task->assignChip(chosen);   // 回填设备+芯片，send/stop/m_running 都用它
@@ -266,8 +332,8 @@ void TaskDispatcher::dispatch()
             SD_DBG("下发 id=" << taskId << " type=" << taskTypeName(task->type())
                    << " → d" << static_cast<int>(chosen.deviceId)
                    << "/c" << static_cast<int>(chosen.chip)
-                   << " 优先级=" << task->effectivePriority(nowMs())
-                   << " | 队列剩=" << m_queue.size()
+                   << " 优先级=" << task->effectivePriority(now)
+                   << " | 队列剩=" << m_queueCount
                    << " 忙芯片=" << m_busyChips.size()
                    << " 占用=" << loraKeysText(m_busyChips));
             emit taskDispatched(taskId, static_cast<int>(task->type()));
@@ -302,15 +368,30 @@ void TaskDispatcher::scheduleRetry(qint64 taskId)
 
     task->incRetry();
     task->setState(TaskState::Queued);
-    task->deferTo(nowMs() + 1000LL * task->retryCount());
 
-    if (!m_queue.contains(taskId)) {
-        m_queue.append(taskId);
-    }
+    // 对齐 New processNextScheduleTime 退避窗口：
+    //   retryWindow = max(1, retryCount × ((255-effPri)/32 + 1))
+    //   即重试窗口随重试次数线性放大、按优先级反向收缩（高优先级任务窗口更窄）。
+    constexpr quint32 kPriorityWindowStep = 32;
+    const quint32 maxPriority = kPriorityBucketCount - 1;
+    const int eff = task->effectivePriority(nowMs());
+    const quint32 inversePriority = maxPriority
+            - static_cast<quint32>(qBound(0, eff, kPriorityBucketCount - 1));
+    const quint32 priorityWindowFactor = inversePriority / kPriorityWindowStep + 1;
+    const quint32 retryWindow = qMax<quint32>(
+                1, static_cast<quint32>(task->retryCount()) * priorityWindowFactor);
+    const quint32 nextBoost = QRandomGenerator::global()->bounded(retryWindow);
+    task->deferTo(nowMs() + static_cast<qint64>(nextBoost) * kScheduleIntervalMs);
+
+    // 有兼容通道但下发失败：降 1 级回队（对齐 New 派发失败分岔的 newPriority-1），
+    // 老化仍会在后续 rebalance 中把优先级往上抬，防饿死语义不变。
+    const int downgraded = qMax(0, eff - 1);
+    placeIntoBucket(taskId, downgraded);
 
     SD_DBG("重试 id=" << taskId << " 第" << task->retryCount() << "次"
-           << " 延迟至+" << task->retryCount() << "s"
-           << " | 队列=" << m_queue.size());
+           << " 退避≤+" << static_cast<qint64>(retryWindow) * kScheduleIntervalMs << "ms"
+           << " 优先级=" << eff
+           << " | 队列=" << m_queueCount);
     emit taskDeferred(taskId, TaskErrSendFailed);
     emit queueChanged();
 }

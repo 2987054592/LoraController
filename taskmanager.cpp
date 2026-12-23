@@ -62,6 +62,37 @@ AbstractTask *TaskManager::taskById(qint64 taskId) const
 void TaskManager::setChipTaskPolicies(const QList<ChipTaskPolicy> &policies)
 {
     m_chipPolicies = policies;
+
+    // #18 ③ 通道×类型运行时开关：策略整体替换后立即让位运行中的违规任务。
+    // 旧语义只做派发过滤（isChipTaskAllowed）——运行中改策略对已派发任务无效，
+    // 需等任务自毕或下一轮才生效；这里对齐 New 设置 RuntimeTaskDispatchControl
+    // 后联动 stopByRuntimeDispatchControl 的语义：凡当前在"被禁的 (设备, 芯片,
+    // 类型)"上运行的任务立刻 stopTask 让位（Queued→cancel，Running→STOP 置
+    // Stopping 等固件回报收尾，复用既有 stopTask 链路，无新协议）。
+    // 与 isChipTaskAllowed 一致：同 (deviceId, chip) 多条 policy 只认第一条。
+    if (policies.isEmpty()) {
+        return;
+    }
+    QList<qint64> toStop;
+    for (auto it = m_running.constBegin(); it != m_running.constEnd(); ++it) {
+        AbstractTask *task = taskById(it.value());
+        if (!task || task->state() != TaskState::Running) {
+            continue;
+        }
+        const ChipTaskPolicy *matched = nullptr;
+        for (const ChipTaskPolicy &policy : policies) {
+            if (policy.deviceId == task->deviceId() && policy.chip == task->chip()) {
+                matched = &policy;
+                break;
+            }
+        }
+        if (matched && !chipAllowsTask(*matched, task->type())) {
+            toStop.append(it.value());
+        }
+    }
+    for (qint64 taskId : toStop) {
+        stopTask(taskId);
+    }
 }
 
 void TaskManager::clearChipTaskPolicies()
