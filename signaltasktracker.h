@@ -98,38 +98,29 @@ inline quint64 scanSignalKey(quint32 freqHz, int rootBwIdx, quint8 rootSf)
          | rootSf;
 }
 
-/* 第二阈值键 = monitor_param 完整参数（P2.12 §5）：
- * freq/bw/sf/cr/crc/iq/pktLen/syncWord/header（pktLen 取命中 dataLen）。
- * 参数已全部确认（kind=1），按精确身份区分；cf. New checkAutoGuard 的
- * monitor_param key（含 cr/crc/iq/size）。 */
+/* 第二阈值键 = 测点级粗键（2026-12-23 差异 #6 修订）：
+ * 只留 (freqHz, bw, sf, syncWord, header)——同测点不同 cr/crc/iq/pktLen 确认
+ * 命中共用一张计数窗口与去重条目；CR 以累积位图核算（m_crMask OR 累积）。
+ * cf. New monitor_param 粗口径（freq/bw/sf/synHead/network 归并）。 */
 struct MonitorParamKey {
     quint32 freqHz = 0;
     quint16 syncWord = 0;
-    quint16 pktLen = 0;
     quint8 bw = 0;
     quint8 sf = 0;
-    quint8 cr = 0;
-    quint8 crc = 0;
-    quint8 iq = 0;
     quint8 header = 0;
     bool operator==(const MonitorParamKey &o) const {
-        return freqHz == o.freqHz && syncWord == o.syncWord && pktLen == o.pktLen
-                && bw == o.bw && sf == o.sf && cr == o.cr && crc == o.crc
-                && iq == o.iq && header == o.header;
+        return freqHz == o.freqHz && syncWord == o.syncWord
+                && bw == o.bw && sf == o.sf && header == o.header;
     }
 };
 
 inline uint qHash(const MonitorParamKey &k, uint seed = 0)
 {
     const quint64 a = (static_cast<quint64>(k.freqHz) << 32)
-                    | (static_cast<quint64>(k.syncWord) << 16)
-                    | k.pktLen;
+                    | (static_cast<quint64>(k.syncWord) << 16);
     const quint64 b = (static_cast<quint64>(k.bw) << 40)
                     | (static_cast<quint64>(k.sf) << 32)
-                    | (static_cast<quint64>(k.cr) << 24)
-                    | (static_cast<quint64>(k.crc) << 16)
-                    | (static_cast<quint64>(k.iq) << 8)
-                    | k.header;
+                    | (static_cast<quint64>(k.header) << 8);
     return static_cast<uint>((a * 0x9E3779B97F4A7C15ULL)
                              ^ ((b + 0x165667B19E3779F9ULL) * 0xC2B2AE3D27D4EB4FULL)
                              ^ seed);
@@ -138,8 +129,8 @@ inline uint qHash(const MonitorParamKey &k, uint seed = 0)
 /* ============ SignalTaskTracker：升级链（P2.12，唯一缺口） ============
  * 职责：命中聚合与阈值判定 → 防重复派发 → 升级任务派生。
  *   扫描 → MonitorScan（先 crProbePlan 探测，收尾后派正式 monitorScanPlan 全量遍历）
- *        → 确认达标直接 GuardTask（guardBase + applyHit；crMask 锁确认实测 CR
- *          单位位图，2026-12-22 拍板 B，见项目文档 §12；无 MonitorTask 中转）。
+ *        → 确认达标直接 GuardTask（guardBase + applyHit；crMask 取测点累积 CR
+ *          位图，2026-12-23 差异 #6 修订，见项目文档 §15.6；无 MonitorTask 中转）。
  *
  * 对齐 New 的三处拍板（2026-12-21 修订，覆盖 P2.12 原拍板）：
  *   1. 不锁 CR：正式遍历矩阵只由 pollParam 决定（nextMonitorScanPollConfig:3871
@@ -250,23 +241,27 @@ private slots:
                 return;
             }
             const MonitorParamKey mkey = monitorParamKeyOf(hit);
+            // 累积 CR 位图（差异 #6）：每次确认命中 OR 入实测 cr 位（无效 cr 不入位，
+            // 同测点多 CR 汇成一张位图，派控守时原样透传供任务内遍历）。
+            if (hit.cr >= 1 && hit.cr <= 4) {
+                m_crMask[mkey] |= static_cast<quint8>(1u << (hit.cr - 1));
+            }
             SlidingWindowCounter &w = windowFor(m_confirmWindows, mkey,
                                                 m_policy.acTimeMin * 60);
             w.add(now, 1);
             LORA_DBG("[UPGRADE] 第二阈值计数 freq=" << hit.freqHz
                      << " sf=" << static_cast<int>(hit.sf)
-                     << " cr=" << static_cast<int>(hit.cr)
                      << " 窗口=" << m_policy.acTimeMin << "min 计数=" << w.count(now)
                      << "/" << m_policy.acDetectCount);
             if (w.count(now) < m_policy.acDetectCount) {
                 return;
             }
             if (m_guards.contains(mkey)) {
-                LORA_DBG("[UPGRADE] 第二阈值去重：同 monitor_param 已派控守，跳过");
-                return;   // 同 monitor_param 已派控守：去重（cf. New contains TaskCreated 拒绝）
+                LORA_DBG("[UPGRADE] 第二阈值去重：同测点已派控守，跳过");
+                return;   // 同测点已派控守：去重（cf. New contains TaskCreated 拒绝）
             }
             GuardContext ctx;
-            ctx.taskId = dispatchGuard(hit, &ctx.req);
+            ctx.taskId = dispatchGuard(hit, m_crMask.value(mkey), &ctx.req);
             if (ctx.taskId == 0) {
                 return;   // 无弹性芯片：留在计数态，后续确认命中重试
             }
@@ -363,7 +358,8 @@ private:
     UpgradePolicy m_policy;
     QHash<quint64, SignalEntry> m_signals;                         // 第一阈值去重 (freq,sf)
     QHash<quint64, SlidingWindowCounter> m_scanWindows;            // 第一阈值窗口（同键）
-    QHash<MonitorParamKey, SlidingWindowCounter> m_confirmWindows; // 第二阈值窗口（monitor_param）
+    QHash<MonitorParamKey, SlidingWindowCounter> m_confirmWindows; // 第二阈值窗口（测点粗键）
+    QHash<MonitorParamKey, quint8> m_crMask;                       // 测点累积 CR 位图（差异 #6）
     QHash<MonitorParamKey, GuardContext> m_guards;                 // 第二阈值去重 + 重派上下文
     QHash<qint64, quint64> m_taskOwner;                            // 探测/正式任务 taskId → 信号键
 
@@ -372,12 +368,8 @@ private:
         MonitorParamKey k;
         k.freqHz = hit.freqHz;
         k.syncWord = m_policy.syncWord;
-        k.pktLen = hit.dataLen;
         k.bw = hit.bw;
         k.sf = hit.sf;
-        k.cr = hit.cr;
-        k.crc = hit.crc;
-        k.iq = hit.iq;
         k.header = hit.header;
         return k;
     }
@@ -489,13 +481,14 @@ private:
     }
 
     // 第三派：控守（无 CR 探测、无 MonitorTask 中转，P2.12 §2）。
-    // CR 口径（2026-12-22 拍板 B）：crMask = 确认命中的实测 CR 单位位图——
-    // 该 CR 已被真实解调验证（applyHit 注释口径），控守直守不遍历；
-    // hit.cr 无效（0 或越界）时兜底 crMask=0x0F 全遍历（对齐 New 语义：
-    // New 继承监测 param 的累积 CR 位图，当前链内 cr 恒定 ⇒ 等价单值）。
+    // CR 口径（2026-12-23 差异 #6 修订）：crMask = 测点累积 CR 位图——
+    // 同测点在监测期间确认出现过的所有 CR 位，控守任务内遍历，对齐 New
+    // firstValidFlatCrIndex params × CR 位语义；位图为空（cr 均无效）时兜底
+    // 0x0F 全遍历。
     // 开局路径不受影响：条目 crMask 由用户勾选决定（dbparamsource itemToRequest）。
     // 组装结果经 outReq 带出，写入 GuardContext 供收尾重派复用。
-    qint64 dispatchGuard(const HitSummary &hit, RxTaskRequest *outReq)
+    qint64 dispatchGuard(const HitSummary &hit, quint8 crMaskAccum,
+                         RxTaskRequest *outReq)
     {
         const QList<ChipRef> candidates = elasticChips();
         if (candidates.isEmpty()) {
@@ -503,9 +496,9 @@ private:
         }
         RxTaskRequest req = m_src->guardBase(m_policy.templateId);
         req = applyHit(req, hit);          // freq/sf/bw/cr/ldro/crc/header/iq/pktLen 覆盖
-        req.crMask = (hit.cr >= 1 && hit.cr <= 4)
-                         ? static_cast<quint8>(1u << (hit.cr - 1))
-                         : quint8(0x0F);   // 实测 CR 锁单值；无效兜底全遍历
+        req.crMask = (crMaskAccum != 0)
+                         ? static_cast<quint8>(crMaskAccum)
+                         : quint8(0x0F);   // 累积 CR 位图；空则兜底全遍历
         req.execTimes = static_cast<quint16>(m_policy.acCount);   // acCount 透传（0=常驻）
         if (outReq) {
             *outReq = req;
@@ -641,6 +634,7 @@ private:
         m_signals.clear();
         m_scanWindows.clear();
         m_confirmWindows.clear();
+        m_crMask.clear();
         m_guards.clear();
         m_taskOwner.clear();
     }
