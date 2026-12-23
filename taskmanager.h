@@ -92,6 +92,10 @@ public:
     void onChipTaskFinished(DeviceId deviceId, quint8 chip, const lora_ap_stat_t &stat);
     void onChipTaskAborted(DeviceId deviceId, quint8 chip, int errorCode);
     void onDeviceRemoved(DeviceId deviceId);
+    // 会话中设备上线：登记范围内的新芯片自动进入 replan 候选，动态扩核/换核。
+    // 与 onDeviceRemoved 共用同一 replanScanChannels 入口（上线并入 / 离线剔出一体化）。
+    void onDeviceAdded(DeviceId deviceId);
+    void stopRunningTasksByType(DeviceId deviceId, int taskType);
 
 signals:
     void taskQueued(qint64 taskId, int taskType);
@@ -112,6 +116,10 @@ private:
     void endSession(int status);
     void finishTask(qint64 taskId, TaskState state, int errorCode, quint32 hits);
     qint64 takeRunning(DeviceId deviceId, quint8 chip);
+    // 通道资源动态 replan（上线/离线统一入口，对齐 New replanScanChannels）：
+    // 候选 = 模板登记可扫芯片 ∩ 在线全集，previewCore → 让位（停卸任核心上的任务）
+    // → commitCore 三段式提交。稳定化在 previewCore 内保证核心方案不抖。
+    void replanScanChannels();
     void checkTimeouts();
     static qint64 nowMs();
 
@@ -122,6 +130,11 @@ private:
     QHash<quint64, qint64> m_running;   // chipKey -> taskId
     QList<ChipTaskPolicy> m_chipPolicies;   // 芯片禁止任务策略（整体）
     GarrisonManager m_garrison;             // 驻守芯片（扫描会话占用，禁重点任务）
+    // 会话级模板登记范围（常驻）：startTemplate(Scan) 聚合时保存原始登记芯片，
+    // 动态 replan 用它 ∩ 在线全集重建候选（上线设备天然进候选、离线设备自动剔除）；
+    // 与 m_sessionScanPool 的区别：m_sessionScanPool 是某次 replan 后的 **结果快照**，
+    // 登记范围是 **输入基准**，两者都随会话结束清账。
+    QList<ChipRef> m_templateScanChips;
     // 会话级扫描候选池快照：startTemplate(Scan) 聚合时保存，供设备离线动态 replan
     // 复用（onDeviceRemoved 剔设备后 selectCore 重排）；会话结束随 leave 一起清账。
     QList<ChipRef> m_sessionScanPool;

@@ -155,6 +155,7 @@ void TaskManager::endSessionIfIdle()
 void TaskManager::endSession(int status)
 {
     m_garrison.leave();   // 会话结束，恢复芯片的重点任务资格（决策点 2/3：自动弹性）
+    m_templateScanChips.clear();   // 会话级登记范围随驻守清账
     m_sessionScanPool.clear();   // 会话级候选池快照随驻守清账
     m_sessionMinCad = 1;
 
@@ -281,6 +282,8 @@ bool TaskManager::startTemplate(const TaskTemplate &tpl,
             }
         }
         m_garrison.selectCore(pool, minCad > 0 ? minCad : 1);
+        // 登记范围常驻基准：动态 replan 用它 ∩ 在线全集重建候选
+        m_templateScanChips = pool;
         // 快照会话候选池：设备离线 replan 需在此池上剔除离线设备后重排
         m_sessionScanPool = pool;
         m_sessionMinCad   = minCad > 0 ? minCad : 1;
@@ -526,18 +529,81 @@ void TaskManager::onDeviceRemoved(DeviceId deviceId)
         finishTask(taskId, TaskState::Aborted, TaskErrDeviceRemoved, 0);
     }
 
-    // 通道资源动态 replan（遗留 #18 精简落地）：会话中设备离线时重排核心驻守。
-    // 先区分：离线设备是否承载核心驻守芯片 —— deviceHasCore 为真才重排，
-    // 普通弹性芯片离线不动驻守方案（稳定化在 selectCore 内兜底，含横跳抑制）。
-    if (m_session.active && m_garrison.deviceHasCore(deviceId)) {
-        QList<ChipRef> pool;
-        for (const ChipRef &ref : m_sessionScanPool) {
-            if (ref.deviceId != deviceId) {
-                pool.append(ref);
-            }
+    // 通道资源动态 replan（上线/离线统一入口）：设备离线时剔出候选并重排核心驻守。
+    // 普通弹性芯片离线不动驻守方案（稳定化在 previewCore 内兜底，含横跳抑制）；
+    // 核心芯片离线才会触发换核。
+    replanScanChannels();
+}
+
+void TaskManager::onDeviceAdded(DeviceId deviceId)
+{
+    Q_UNUSED(deviceId);
+    // 会话中设备上线：登记范围内的新芯片自动进入 replan 候选（动态扩核/换核）。
+    // 未在会话中时 replanScanChannels 直接返回；登记范围外设备上线也不影响方案。
+    replanScanChannels();
+}
+
+// 通道资源动态 replan（对齐 New replanScanChannels）：
+//   候选 = 模板登记可扫芯片 ∩ 在线全集（上线并入 / 离线剔出一体化）；
+//   预算新方案 previewCore → 让位（停掉卸任核心上的任务）→ 提交 commitCore。
+//   让位复用 stopTask（STOP_REQ + 固件回报收尾），被停任务 userStopped 阻断
+//   advance 续跑，芯片空出后由调度轮询自然接纳新任务。
+void TaskManager::replanScanChannels()
+{
+    if (!m_session.active) {
+        return;
+    }
+
+    // 候选 = 登记范围 ∩ 在线全集
+    QList<ChipRef> pool;
+    for (const ChipRef &ref : m_templateScanChips) {
+        if (m_port->isDeviceOnline(ref.deviceId)) {
+            pool.append(ref);
         }
-        m_garrison.selectCore(pool, m_sessionMinCad);
-        m_sessionScanPool = pool;   // 剔后的池成为新快照
+    }
+
+    // ① 记旧核心 → 预算新方案（不改内部状态）；统一更新快照前先让位。
+    const QSet<quint64> oldCore = m_garrison.garrisonedKeys();
+    const QSet<quint64> newCore = m_garrison.previewCore(pool, m_sessionMinCad);
+
+    // ② 让位：卸任核心（旧有→新方案剔除）上正在跑的任务 → stopTask。
+    // 已随设备离线 finishTask 收尾的任务在 m_running 中查不到，天然跳过。
+    QList<qint64> toStop;
+    for (auto it = m_running.constBegin(); it != m_running.constEnd(); ++it) {
+        if (!oldCore.contains(it.key())) {
+            continue;   // 只停"原来占核心、新方案卸任"的芯片
+        }
+        if (newCore.contains(it.key())) {
+            continue;   // 仍承担核心职责 → 不打扰
+        }
+        toStop.append(it.value());
+    }
+    for (qint64 taskId : toStop) {
+        stopTask(taskId);
+    }
+
+    // ③ 提交新方案 + 更新快照
+    m_garrison.commitCore(newCore);
+    m_sessionScanPool = pool;
+}
+
+// 停止指定设备上指定类型的全部运行任务（让位接口，对齐 New stopRunningTasksByType）。
+// 复用 stopTask：Queued→cancel，Running→STOP 置 Stopping 等固件回报收尾。
+void TaskManager::stopRunningTasksByType(DeviceId deviceId, int taskType)
+{
+    QList<qint64> toStop;
+    for (auto it = m_running.constBegin(); it != m_running.constEnd(); ++it) {
+        AbstractTask *task = taskById(it.value());
+        if (!task) {
+            continue;
+        }
+        if (task->deviceId() == deviceId
+                && static_cast<int>(task->type()) == taskType) {
+            toStop.append(it.value());
+        }
+    }
+    for (qint64 taskId : toStop) {
+        stopTask(taskId);
     }
 }
 

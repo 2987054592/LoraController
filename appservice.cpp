@@ -128,6 +128,10 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
             });
     connect(m_devices, &DeviceManager::deviceRemoved,
             m_tasks, &TaskManager::onDeviceRemoved);
+    // 会话中设备上线 → 任务层动态 replan（登记范围内新芯片自动进候选扩核/换核）。
+    // UI 的 deviceAdded 状态呈现另行连接，不冲突。
+    connect(m_devices, &DeviceManager::deviceAdded,
+            m_tasks, &TaskManager::onDeviceAdded);
 
     // 任务层事件直接转发给 UI。
     connect(m_tasks, &TaskManager::taskQueued,

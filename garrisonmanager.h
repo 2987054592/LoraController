@@ -19,19 +19,23 @@
 // APQLoraManager.cpp:1121-1230 / APQLoraScheduler.cpp:1040-1096）：
 //   - 精选少量核心驻守（minCadScanChannels），保证有弹性；
 //   - 多为现有核心方案保持稳定（避免运行中反复横跳）。
-// 差异：当前为会话级挂钩（开始选核心/结束清账），New 的动态勾选收回
-// （stopRunningTasksByType 停扫描让位）后置（遗留 #18，排队+老化已初见）。
+// 动态 replan（上线/离线触发，TaskManager::replanScanChannels）：
+//   - previewCore → 让位（停掉卸任核心上的任务）→ commitCore 三段式；
+//   - 让位复用 TaskManager::stopTask（STOP_REQ + 固件回报收尾，无新协议）。
 //
 // 统一聚合驻守三动作：
 //   禁重点派发 → garrisonForbids()（TaskManager::isChipTaskAllowed 查询）
 //   候选弹性   → selectCore 精选后未选中的候选自动回到弹性（弹性 = 在线 − 核心）
-//   弹性收回   → 后置预留（遗留 #18）
+//   弹性收回   → replanScanChannels 让位（对齐 New 动态勾选收回）
 //
 // 纯状态 + 纯计算，零外部依赖（在线芯片列表由调用方传入过滤）。
 class GarrisonManager
 {
 public:
-    // 精选核心驻守：从扫描候选芯片中选 minCadScanChannels 颗（自动归一）。
+    // 预算核心驻守方案（纯计算，不改内部状态）：供 replan 的"先让位后提交"三段式使用。
+    // 选核语义与 selectCore 完全一致（归一 + 稳定化 + 随机精选），只是不写 m_garrison。
+    // 场景：上线/离线触发 replan 时，需先算出新方案 → 对比旧方案停掉卸任核心上的任务
+    // → 才提交，避免"核心已切换但任务还占着旧核"的中间态。
     // 选择策略（对齐 New replanScanChannels 的"用户勾选通道优先 + 随机补足 + 稳定化"）：
     //   · 候选池即扫描模板登记的可扫芯片（若为空直接清空驻守）；
     //   · 目标数 = qBound(1, minCad, 候选数-1)：最少 1 颗、永远留 1 颗给弹性
@@ -39,18 +43,16 @@ public:
     //   · 稳定化：本轮会话中已存在核心方案且已选核心全部仍在候选池内，则保持
     //     （对齐 New residentPlanIsValid，避免每次触发都重新随机抽取）；
     //   · 不满足则随机抽取目标数的核心（Mersenne 随机，确定性足够）。
-    void selectCore(const QList<ChipRef> &chips, quint8 minCadScanChannels)
+    QSet<quint64> previewCore(const QList<ChipRef> &chips,
+                              quint8 minCadScanChannels) const
     {
         if (chips.isEmpty()) {
-            m_garrison.clear();
-            m_planMinCore = 0;
-            return;
+            return {};   // 空候选：预算法案为空，提交后即清账（与 selectCore 空池语义一致）
         }
 
         // 归一：核心数下限 1，上限 候选数-1（留 1 颗弹性）
         const int maxCore = chips.size() > 1 ? chips.size() - 1 : 1;
         const int target  = qBound(1, static_cast<int>(minCadScanChannels), maxCore);
-        m_planMinCore = target;
 
         const bool planValid = (m_garrison.size() == target);
         if (planValid) {
@@ -62,7 +64,7 @@ public:
                 }
             }
             if (allStillInPool) {
-                return;   // 稳定化：核心方案未变，保持不重抽
+                return m_garrison;   // 稳定化：核心方案未变，保持不重抽
             }
         }
 
@@ -78,7 +80,21 @@ public:
         for (int i = 0; i < take; ++i) {
             core.insert(chipKey(pool.at(i)));
         }
+        return core;
+    }
+
+    // 提交预算的核心方案：replan 在让位（停掉卸任核心上的任务）后调用。
+    void commitCore(const QSet<quint64> &core)
+    {
         m_garrison = core;
+        m_planMinCore = static_cast<int>(core.size());
+    }
+
+    // 精选核心驻守：预算 + 提交合体（startTemplate 开场一次用；上线/离线动态 replan
+    // 走 previewCore → 让位 → commitCore 三段式，见 TaskManager::replanScanChannels）。
+    void selectCore(const QList<ChipRef> &chips, quint8 minCadScanChannels)
+    {
+        commitCore(previewCore(chips, minCadScanChannels));
     }
 
     // 退出驻守：会话结束，清账（恢复芯片的重点任务资格，对齐 New resetScanChannelAllocation）
