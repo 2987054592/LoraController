@@ -62,9 +62,7 @@ void TemplateMonitorHistoryDetailDialog::appendDetail(const HitDetailRow &detail
         keepRow = ui->tableView->selectionModel()->currentIndex().row();
     }
     m_details.append(detail);
-    if (detail.kind == 2) {
-        ++m_row.capture_count;
-    }
+    ++m_row.capture_count;
     m_model->setRows(m_details);
     initSummary();
     if (!m_details.isEmpty()) {
@@ -90,7 +88,7 @@ void TemplateMonitorHistoryDetailDialog::initTable()
     }
 }
 
-/* 顶部摘要：主表信号参数 + 捕获次数（kind=2 明细行数）+ RX 确认次数（明细 kind=1） */
+/* 顶部摘要：主表信号参数 + 捕获次数（明细总行数，CAD 疑似 + RX 确认）+ RX 确认次数（明细 kind=1） */
 void TemplateMonitorHistoryDetailDialog::initSummary()
 {
     int rxCount = 0;

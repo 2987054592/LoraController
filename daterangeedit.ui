@@ -34,6 +34,17 @@
    </property>
    <item>
     <widget class="QLineEdit" name="dateLineEdit">
+     <property name="font">
+      <font>
+       <pointsize>16</pointsize>
+      </font>
+     </property>
+     <property name="minimumSize">
+      <size>
+       <width>0</width>
+       <height>40</height>
+      </size>
+     </property>
      <property name="readOnly">
       <bool>true</bool>
      </property>
@@ -79,6 +90,11 @@
     </property>
     <item>
      <widget class="QLabel" name="hintLabel">
+      <property name="font">
+       <font>
+        <pointsize>16</pointsize>
+       </font>
+      </property>
       <property name="text">
        <string>请选择起始日期</string>
       </property>
@@ -89,6 +105,11 @@
     </item>
     <item>
      <widget class="QCalendarWidget" name="calendarWidget">
+      <property name="font">
+       <font>
+        <pointsize>14</pointsize>
+       </font>
+      </property>
       <property name="locale">
        <locale language="Chinese" country="China"/>
       </property>

@@ -163,7 +163,8 @@ struct MonitorHistoryRow {
     quint16 size = 0;               // 数据长度（最近一次 kind=1 确认值；0=未知）
     qint64  firstCaptureMs = 0;
     qint64  lastCaptureMs = 0;
-    quint32 captureCount = 0;       // 派生：明细中 kind=2（CAD 疑似）的行数
+    quint32 captureCount = 0;       // 派生：明细总行数（CAD 疑似 + RX 确认）
+    quint32 confirmedCount = 0;     // 派生：明细中 kind=1（RX 确认）的行数
     bool    rxConfirmed = false;    // 派生：明细中存在 kind=1（RX 确认）
     int     dataType = 1;           // 数据来源（统一历史视图）：0=扫描 1=重点监测 2=控守
 };

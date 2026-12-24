@@ -196,7 +196,7 @@ monitorHistoryRow TemplateMonitorHistoryWidget::toViewRow(const MonitorHistoryRo
     view.first_capture_time = quint64(row.firstCaptureMs);
     view.last_capture_time  = quint64(row.lastCaptureMs);
     view.capture_count      = row.captureCount;
-    view.detect_count       = row.frameCnt;
+    view.detect_count       = row.confirmedCount;
     view.rx_confirmed       = row.rxConfirmed;
     view.sync_word          = m_syncWord;
     view.header             = headerFor(row);

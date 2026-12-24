@@ -664,7 +664,7 @@ private:
         }
     }
 
-    // 按明细表统计捕获次数（kind=2 行数）与是否见过 RX 确认（kind=1）
+    // 按明细表统计捕获次数（明细总行数，CAD + RX）与 RX 确认次数（kind=1 行数）
     void fillDerived(QList<MonitorHistoryRow> &rows) const
     {
         if (rows.isEmpty()) {
@@ -688,7 +688,7 @@ private:
             }
             const QString sql = QStringLiteral(
                 "SELECT main_id, "
-                "SUM(CASE WHEN kind=2 THEN 1 ELSE 0 END) AS capture_cnt, "
+                "COUNT(*) AS capture_cnt, "
                 "SUM(CASE WHEN kind=1 THEN 1 ELSE 0 END) AS confirmed_cnt "
                 "FROM %1 WHERE main_id IN (%2) GROUP BY main_id")
                 .arg(detailTableFor(dataType), marks.join(QLatin1Char(',')));
@@ -706,20 +706,22 @@ private:
                 continue;
             }
             QHash<qint64, int> captureMap;
-            QSet<qint64> confirmedSet;
+            QHash<qint64, int> confirmedMap;
             while (q.next()) {
                 const qint64 mainId = q.value(0).toLongLong();
                 captureMap.insert(mainId, q.value(1).toInt());
-                if (q.value(2).toInt() > 0) {
-                    confirmedSet.insert(mainId);
-                }
+                confirmedMap.insert(mainId, q.value(2).toInt());
             }
             for (MonitorHistoryRow &r : rows) {
                 if (r.dataType != dataType) {
                     continue;
                 }
                 r.captureCount = quint32(captureMap.value(r.id, 0));
-                r.rxConfirmed = confirmedSet.contains(r.id);
+                const int confirmed = confirmedMap.value(r.id, 0);
+                r.confirmedCount = quint32(confirmed);
+                if (confirmed > 0) {
+                    r.rxConfirmed = true;
+                }
             }
         }
     }

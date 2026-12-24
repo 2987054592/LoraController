@@ -121,6 +121,9 @@ QVariant templatemonitorhistorymodel::data(const QModelIndex &index, int role) c
         case LevelColumn:         return row.rssi;
         case FirstCaptureColumn:  return formatCaptureTime(row.first_capture_time);
         case LastCaptureColumn:   return formatCaptureTime(row.last_capture_time);
+        case CaptureCountColumn:  return row.capture_count;
+        case DetectCountColumn:   return unknown ? QVariant(QStringLiteral("-"))
+                                                 : QVariant(row.detect_count);
         case SyncWordColumn:      return unknown ? QVariant(QStringLiteral("-"))
                                                  : QVariant(syncText(row.sync_word));
         case NetworkColumn:       return unknown ? QVariant(QStringLiteral("-"))
@@ -159,6 +162,8 @@ QVariant templatemonitorhistorymodel::headerData(int section, Qt::Orientation or
     case LevelColumn:        return "电平";
     case FirstCaptureColumn: return "首次捕获";
     case LastCaptureColumn:  return "最后捕获";
+    case CaptureCountColumn: return "捕获次数";
+    case DetectCountColumn:  return "检测次数";
     case SyncWordColumn:     return "同步头";
     case NetworkColumn:      return "网络";
     case HeaderColumn:       return "可选头";
@@ -233,6 +238,8 @@ void templatemonitorhistorymodel::sort(int column, Qt::SortOrder order)
             case LevelColumn:        return a.rssi < b.rssi;
             case FirstCaptureColumn: return a.first_capture_time < b.first_capture_time;
             case LastCaptureColumn:  return a.last_capture_time < b.last_capture_time;
+            case CaptureCountColumn: return a.capture_count < b.capture_count;
+            case DetectCountColumn:  return a.detect_count < b.detect_count;
             case SyncWordColumn:     return a.sync_word < b.sync_word;
             case NetworkColumn:      return networkText(a) < networkText(b);
             case HeaderColumn:       return a.header < b.header;

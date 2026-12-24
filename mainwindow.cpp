@@ -39,26 +39,10 @@ void MainWindow::initUi() {
     connect(ui->navWidget, &NavWidget::pageRequested, this, [this](int index) {
         ui->stackedWidget->setCurrentIndex(index);
     });
-    connect(ui->page_7,&ScanPage::operationClicked,this,[this](int row,const commonoperation &operation){
-        switch(operation.action()){
-        case commonoperation::Detail: {
-            // 显示详情
-            qDebug() << "显示详情";
-            break;
-        }
-        case commonoperation::Edit :{
-            // 编辑
-            qDebug() << "编辑";
-            break;
-        }
-        default:
-            break;
-        }
-    });
-
     // 页面只拿两个门面（任务/数据），由 MainWindow 统一注入
     ui->page_7->setAppService(m_appService);
     ui->page_7->setDataService(m_dataService);
+    ui->page_8->setDataService(m_dataService);
 
     // [临时测试] 芯片禁派验证：device=1 / chip=1 不参与监测类任务。
     // 预期：走调度器下发监测时 firstFreeChip 跳过该芯片，改派其它在线芯片；

@@ -25,8 +25,8 @@ struct monitorHistoryRow {
     quint16    tag = 0;                 // 命中帧 tag（IRQ 位图，详情里按 16 进制展示）
     quint64    first_capture_time = 0;  // 首次捕获（ms 时间戳，0=无记录）
     quint64    last_capture_time = 0;   // 最后捕获（ms 时间戳，0=无记录）
-    quint32    capture_count = 0;       // 捕获次数（明细中 kind=2 的行数）
-    quint32    detect_count = 0;        // 检测次数（主表 frame_cnt；扫描未确认行显示 "-"）
+    quint32    capture_count = 0;       // 捕获次数（明细总行数，CAD 疑似 + RX 确认）
+    quint32    detect_count = 0;        // 检测次数（明细中 kind=1 的行数，即 RX 确认/命中次数）
     bool       rx_confirmed = false;    // 是否见过 RX 确认（明细中存在 kind=1）
     quint16    sync_word = 0x3444;      // 同步头（模板级网络同步字，命中帧不带；扫描未确认行显示 "-"）
     QString    network;                 // 网络；留空时按同步字惯例推导（见 networkText）
@@ -51,6 +51,8 @@ public:
         LevelColumn,            // 电平
         FirstCaptureColumn,     // 首次捕获
         LastCaptureColumn,      // 最后捕获
+        CaptureCountColumn,     // 捕获次数（明细总行数）
+        DetectCountColumn,      // 检测次数（明细 kind=1 行数，RX 命中次数）
         SyncWordColumn,         // 同步头
         NetworkColumn,          // 网络
         HeaderColumn,           // 可选头

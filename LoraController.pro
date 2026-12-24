@@ -26,6 +26,7 @@ SOURCES += \
     deviceservice.cpp \
     devicestatusdialog.cpp \
     guardcapturepage.cpp \
+    historypage.cpp \
     keymonitorpage.cpp \
     keymonitormodel.cpp \
     loradevice.cpp \
@@ -34,9 +35,11 @@ SOURCES += \
     mainwindow.cpp \
     navwidget.cpp \
     pagehelper.cpp \
+    reportpage.cpp \
     scandetectpage.cpp \
     scanpage.cpp \
     sessionrecordbridge.cpp \
+    statisticspage.cpp \
     taskdispatcher.cpp \
     taskmanager.cpp \
     tasksearchpage.cpp \
@@ -87,6 +90,7 @@ HEADERS += \
     itaskcommandport.h \
     itaskcontext.h \
     garrisonmanager.h \
+    historypage.h \
     scancoverage.h \
     signaltasktracker.h \
     dbparamsource.h \
@@ -103,9 +107,11 @@ HEADERS += \
     mainwindow.h \
     navwidget.h \
     pagehelper.h \
+    reportpage.h \
     scandetectpage.h \
     scanpage.h \
     sessionrecordbridge.h \
+    statisticspage.h \
     taskdispatcher.h \
     taskmanager.h \
     tasksearchpage.h \
@@ -144,12 +150,14 @@ FORMS += \
     daterangeedit.ui \
     devicestatusdialog.ui \
     guardcapturepage.ui \
+    historypage.ui \
     keymonitorpage.ui \
     mainwindow.ui \
     navwidget.ui \
     pagehelper.ui \
     scandetectpage.ui \
     scanpage.ui \
+    statisticspage.ui \
     tasksearchpage.ui \
     templatechanneleditdialog.ui \
     templatecreatedialog.ui \
@@ -165,7 +173,8 @@ FORMS += \
     templatemonitorhistorywidget.ui \
     templatemonscanparamdialog.ui \
     templatemonitorwidget.ui \
-    templatescanwidget.ui
+    templatescanwidget.ui \
+    reportpage.ui
 
 RESOURCES += \
     style.qrc

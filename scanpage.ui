@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>468</width>
-    <height>270</height>
+    <width>534</width>
+    <height>339</height>
    </rect>
   </property>
   <layout class="QHBoxLayout" name="horizontalLayout">

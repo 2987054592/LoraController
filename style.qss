@@ -84,15 +84,3 @@ QTabWidget QPushButton {
     padding: 0;
     font-size: 14pt;
 }
-
-/* 隐藏 QComboBox 下拉箭头 */
-QComboBox::drop-down {
-    width: 0px;      /* 把右侧箭头按钮区域收缩为 0 宽 */
-    border: none;
-}
-
-QComboBox::down-arrow {
-    image: none;     /* 不画箭头图形（双保险） */
-    width: 0px;
-    height: 0px;
-}

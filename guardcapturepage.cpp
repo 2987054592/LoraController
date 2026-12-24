@@ -210,9 +210,7 @@ void GuardCapturePage::showDetail(int row)
     main.bw = record->bw;
     main.sf = record->sf;
     for (const HitDetailRow &d : record->details) {
-        if (d.kind == 2) {
-            ++main.capture_count;
-        }
+        ++main.capture_count;
     }
     auto *dialog = new TemplateMonitorHistoryDetailDialog(main, record->details, this);
     m_detailDialog = dialog;
