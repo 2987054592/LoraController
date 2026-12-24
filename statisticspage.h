@@ -5,8 +5,6 @@
 #include <QWidget>
 
 class DataService;
-class QCustomPlot;
-class QMouseEvent;
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -26,9 +24,6 @@ public:
 private:
     void onTasksChecked(const QList<qint64> &taskIds);
     void refreshCharts();
-    // 鼠标悬停柱子时显示 tooltip：第一行 x 值，第二行 y 值
-    void showBarTooltip(QCustomPlot *plot, QMouseEvent *event);
-    void connectChartSignals();
 
 private:
     Ui::StatisticsPage *ui;

@@ -15,6 +15,7 @@ SOURCES += \
     appservice.cpp \
     basedialog.cpp \
     centeredcheckdelegate.cpp \
+    chartgridwidget.cpp \
     commonoperation.cpp \
     ctable.cpp \
     datamanager.cpp \
@@ -77,6 +78,7 @@ HEADERS += \
     appservice.h \
     basedialog.h \
     centeredcheckdelegate.h \
+    chartgridwidget.h \
     commonoperation.h \
     ctable.h \
     datamanager.h \
@@ -149,6 +151,7 @@ HEADERS += \
 
 FORMS += \
     basedialog.ui \
+    chartgridwidget.ui \
     daterangeedit.ui \
     devicestatusdialog.ui \
     guardcapturepage.ui \

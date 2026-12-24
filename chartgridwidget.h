@@ -1,0 +1,43 @@
+#ifndef CHARTGRIDWIDGET_H
+#define CHARTGRIDWIDGET_H
+
+#include <QList>
+#include <QWidget>
+
+#include "loracommonstruct.h"
+
+class QCustomPlot;
+class QMouseEvent;
+
+QT_BEGIN_NAMESPACE
+namespace Ui {
+class ChartGridWidget;
+}
+QT_END_NAMESPACE
+
+// 可复用的 3×3 分布柱状图组件：
+// 行 = 维度（频率 / 带宽 / SF），列 = 数据源（0=扫描 1=重点监测 2=控守）。
+// 对外只需调用 setData() 传入历史行集，内部完成分类、聚合与绘制（含悬停 tooltip）。
+class ChartGridWidget : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit ChartGridWidget(QWidget *parent = nullptr);
+    ~ChartGridWidget() override;
+
+    void setData(const QList<MonitorHistoryRow> &rows);
+    void clear();
+
+private:
+    void connectChartSignals();
+    void showBarTooltip(QCustomPlot *plot, QMouseEvent *event);
+    void drawCharts();
+    void drawEmpty();
+
+private:
+    Ui::ChartGridWidget *ui;
+    QCustomPlot *m_plots[3][3] = {};   // [维度][数据源]：维度 0=频率 1=带宽 2=SF
+    QList<MonitorHistoryRow> m_rows;
+};
+
+#endif // CHARTGRIDWIDGET_H
