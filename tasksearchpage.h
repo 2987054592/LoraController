@@ -40,6 +40,10 @@ public:
     // 按当前条件（日期区间 + 模板）重查任务列表；仍在新结果里的任务保持勾选
     void reload();
 
+    // 放大任务复选框（文字 + 勾选框），仅作用于本页内工具栏；
+    // 默认 1.0（不调用即保持默认大小），宿主页面按需设置
+    void setCheckBoxScale(qreal scale);
+
 signals:
     // 当前勾选的任务 id（task_record.id）集合。
     // 空列表 = 一个都没勾，宿主此时不应展示任何数据（而不是退回"查全部"）
@@ -56,6 +60,7 @@ private:
     Ui::TaskSearchPage *ui;
     DataService *m_service = nullptr;
     qint64 m_templateId = -1;
+    qreal m_checkBoxScale = 1.0;         // 任务复选框放大倍率（1.0 = 默认大小）
     QList<TemplateType> m_allowedTypes; // 允许的任务类型（空 = 不限）
     QList<qint64> m_lastEmitted;        // 上次发出的勾选集（去重用）
 };

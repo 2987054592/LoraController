@@ -194,6 +194,7 @@ void StatisticsPage::setDataService(DataService *service)
         return;
     }
     m_service = service;
+    ui->widget->setCheckBoxScale(1.5);   // 任务复选框放大倍率（仅统计页）；须先于 setService
     ui->widget->setTemplateId(-1);
     ui->widget->setAllowedTypes({ TemplateType::Scan,
                                   TemplateType::Primary,

@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <QPushButton>
 #include <QSizePolicy>
+#include <QStyle>
 #include <QToolBar>
 #include <QVariant>
 #include <algorithm>
@@ -124,8 +125,26 @@ void TaskSearchPage::addTask(qint64 taskId, const QString &text, bool checked)
     // 先按原勾选状态设好，再接信号：恢复勾选本身不该被当成一次用户操作
     box->setChecked(checked);
 
+    if (m_checkBoxScale != 1.0) {
+        // 文字随倍率放大；勾选框指示器同步放大（取平台默认边长 × 倍率）
+        box->setStyleSheet(QStringLiteral(
+            "QCheckBox::indicator { width: %1px; height: %1px; }")
+            .arg(qRound(qreal(style()->pixelMetric(QStyle::PM_IndicatorWidth))
+                        * m_checkBoxScale)));
+        QFont f = box->font();
+        f.setPointSizeF(f.pointSizeF() * m_checkBoxScale);
+        box->setFont(f);
+    }
+
     ui->taskToolBar->addWidget(box);
     connect(box, &QCheckBox::toggled, this, &TaskSearchPage::emitChecked);
+}
+
+// 放大任务复选框（文字 + 勾选框）。倍率在下次 addTask 时生效：
+// 由于每次 reload 都会重建复选框，设置后无需额外刷新
+void TaskSearchPage::setCheckBoxScale(qreal scale)
+{
+    m_checkBoxScale = scale;
 }
 
 QList<qint64> TaskSearchPage::checkedTaskIds() const

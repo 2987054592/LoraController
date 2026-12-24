@@ -48,6 +48,7 @@ void HistoryPage::setDataService(DataService *service)
     }
     m_service = service;
     // 全局历史视图：不限模板，三种来源（扫描/重点监测/控守）的任务都能勾选
+    ui->widget->setCheckBoxScale(1.5);   // 任务复选框放大倍率；须先于 setService
     ui->widget->setTemplateId(-1);
     ui->widget->setAllowedTypes({ TemplateType::Scan,
                                   TemplateType::Primary,
