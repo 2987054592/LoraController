@@ -33,6 +33,7 @@ SOURCES += \
     lorascanmodel.cpp \
     main.cpp \
     mainwindow.cpp \
+    monitorhistoryfilterbar.cpp \
     navwidget.cpp \
     pagehelper.cpp \
     reportpage.cpp \
@@ -105,6 +106,7 @@ HEADERS += \
     lorapayload.h \
     lorascanmodel.h \
     mainwindow.h \
+    monitorhistoryfilterbar.h \
     navwidget.h \
     pagehelper.h \
     reportpage.h \
@@ -153,6 +155,7 @@ FORMS += \
     historypage.ui \
     keymonitorpage.ui \
     mainwindow.ui \
+    monitorhistoryfilterbar.ui \
     navwidget.ui \
     pagehelper.ui \
     scandetectpage.ui \

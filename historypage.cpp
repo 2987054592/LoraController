@@ -4,6 +4,7 @@
 #include "commonoperation.h"
 #include "ctable.h"
 #include "dataservice.h"
+#include "monitorhistoryfilterbar.h"
 #include "pagehelper.h"
 #include "templatemonitorhistorydetaildialog.h"
 #include "templatemonitorhistorymodel.h"
@@ -30,7 +31,7 @@ HistoryPage::HistoryPage(QWidget *parent)
     ui->splitter->setCollapsible(1, false);
 
     initTable();
-    initFilter();
+    initFilterBar();
     initPageHelper();
 }
 
@@ -93,54 +94,32 @@ void HistoryPage::initTable()
             this, &HistoryPage::onOperationClicked);
 }
 
-/* 顶部筛选条：统一历史视图三种来源都纳进来；频率/带宽/SF 与模板录入编码保持一致；
- * 每项第一个"全部"表示不限。 */
-void HistoryPage::initFilter()
+/* 顶部筛选条：复用 MonitorHistoryFilterBar（数据类型/频率/带宽/SF + 筛选/全部）。
+ * 全局历史视图三种来源都纳进来，因此 includeScan=true（数据类型含"扫描"）。 */
+void HistoryPage::initFilterBar()
 {
+    // 全局历史视图：维度下拉与模板录入编码一致，由控件统一负责（选项见 loracommonstruct.h）
     m_filter.includeScan = true;
     m_filter.dataType = -1;
+    ui->filterBar->setIncludeScan(true);
 
-    ui->comboBox->addItem(QStringLiteral("全部"), -1);
-    ui->comboBox->addItem(QStringLiteral("扫描"), 0);
-    ui->comboBox->addItem(QStringLiteral("重点监测"), 1);
-    ui->comboBox->addItem(QStringLiteral("控守"), 2);
-
-    ui->comboBox_2->addItem(QStringLiteral("全部"), 0);
-    ui->comboBox_2->addItem(QStringLiteral("433MHz"), 1);
-    ui->comboBox_2->addItem(QStringLiteral("868MHz"), 2);
-
-    ui->comboBox_3->addItem(QStringLiteral("全部"), 0);
-    ui->comboBox_3->addItem(QStringLiteral("125K"), 4);
-    ui->comboBox_3->addItem(QStringLiteral("250K"), 5);
-    ui->comboBox_3->addItem(QStringLiteral("500K"), 6);
-
-    ui->comboBox_4->addItem(QStringLiteral("全部"), 0);
-    for (int sf = 6; sf <= 12; ++sf) {
-        ui->comboBox_4->addItem(QString::number(sf), sf);
-    }
-
-    connect(ui->pushButton, &QPushButton::clicked, this, &HistoryPage::applyFilter);
-    connect(ui->pushButton_2, &QPushButton::clicked, this, &HistoryPage::resetFilter);
+    connect(ui->filterBar, &MonitorHistoryFilterBar::filterApplied,
+            this, &HistoryPage::onFilterApplied);
+    connect(ui->filterBar, &MonitorHistoryFilterBar::filterReset,
+            this, &HistoryPage::onFilterReset);
 }
 
-void HistoryPage::applyFilter()
+void HistoryPage::onFilterApplied()
 {
-    m_filter.dataType = ui->comboBox->currentData().toInt();
-    m_filter.freqBand = ui->comboBox_2->currentData().toInt();
-    m_filter.bw       = ui->comboBox_3->currentData().toInt();
-    m_filter.sf       = ui->comboBox_4->currentData().toInt();
+    m_filter = ui->filterBar->filter();
     m_page = 1;                         // 筛选条件变了，回到第一页
     loadPage();
 }
 
-void HistoryPage::resetFilter()
+void HistoryPage::onFilterReset()
 {
-    ui->comboBox->setCurrentIndex(0);
-    ui->comboBox_2->setCurrentIndex(0);
-    ui->comboBox_3->setCurrentIndex(0);
-    ui->comboBox_4->setCurrentIndex(0);
     m_filter = MonitorHistoryFilter();
-    m_filter.includeScan = true;
+    m_filter.includeScan = ui->filterBar->includeScan();
     m_filter.dataType = -1;
     m_page = 1;
     loadPage();

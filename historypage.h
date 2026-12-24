@@ -31,9 +31,7 @@ protected:
 
 private:
     void initTable();
-    void initFilter();
-    void applyFilter();
-    void resetFilter();
+    void initFilterBar();
     void initPageHelper();
     void loadPage();
     void setPage(int page);
@@ -42,6 +40,9 @@ private:
     void onOperationClicked(int row, const commonoperation &operation);
     void showDetail(int row);
     void deleteRow(int row);
+    // 筛选条件由顶部 MonitorHistoryFilterBar 统一提供，收到信号后同步并重查
+    void onFilterApplied();
+    void onFilterReset();
 
 private:
     Ui::HistoryPage *ui;

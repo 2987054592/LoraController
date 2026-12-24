@@ -4,6 +4,7 @@
 #include "commonoperation.h"
 #include "ctable.h"
 #include "dataservice.h"
+#include "monitorhistoryfilterbar.h"
 #include "pagehelper.h"
 #include "templatemonitorhistorydetaildialog.h"
 #include "templatemonitorhistorymodel.h"
@@ -24,7 +25,7 @@ TemplateMonitorHistoryWidget::TemplateMonitorHistoryWidget(DataService *service,
 {
     ui->setupUi(this);
     initTable();
-    initFilter();
+    initFilterBar();
     initPageHelper();
     // 左侧任务搜索页：重点监测模板历史可纳入扫描会话，控守模板只从"重点监测 + 控守"里找；
     // 勾选任务后拿到 id 集合，右侧 tableview 展示这些任务的主表命中行
@@ -83,54 +84,31 @@ void TemplateMonitorHistoryWidget::initTable()
             this, &TemplateMonitorHistoryWidget::onOperationClicked);
 }
 
-/* 顶部筛选条：数据类型对应模板类型（重点监测模板含扫描，控守模板只有重点监测与控守），
- * 频率只有 433/868 两个频段，带宽与 SF 与模板录入编码保持一致；
- * 每项第一个"全部"表示不限。 */
-void TemplateMonitorHistoryWidget::initFilter()
+/* 顶部筛选条：复用 MonitorHistoryFilterBar（数据类型/频率/带宽/SF + 筛选/全部）。
+ * 重点监测模板含扫描会话，控守模板只含重点监测与控守——差在 includeScan。 */
+void TemplateMonitorHistoryWidget::initFilterBar()
 {
-    m_filter.includeScan = (m_target == HistoryTarget::Monitor);
+    // 目标类型决定"数据类型"下拉是否含"扫描"项
+    const bool includeScan = (m_target == HistoryTarget::Monitor);
+    m_filter.includeScan = includeScan;
+    m_filter.dataType = -1;
+    ui->filterBar->setIncludeScan(includeScan);
 
-    ui->comboBox->addItem(QStringLiteral("全部"), -1);
-    if (m_filter.includeScan) {
-        ui->comboBox->addItem(QStringLiteral("扫描"), 0);
-    }
-    ui->comboBox->addItem(QStringLiteral("重点监测"), 1);
-    ui->comboBox->addItem(QStringLiteral("控守"), 2);
-
-    ui->comboBox_2->addItem(QStringLiteral("全部"), 0);
-    ui->comboBox_2->addItem(QStringLiteral("433MHz"), 1);
-    ui->comboBox_2->addItem(QStringLiteral("868MHz"), 2);
-
-    ui->comboBox_3->addItem(QStringLiteral("全部"), 0);
-    ui->comboBox_3->addItem(QStringLiteral("125K"), 4);
-    ui->comboBox_3->addItem(QStringLiteral("250K"), 5);
-    ui->comboBox_3->addItem(QStringLiteral("500K"), 6);
-
-    ui->comboBox_4->addItem(QStringLiteral("全部"), 0);
-    for (int sf = 6; sf <= 12; ++sf) {
-        ui->comboBox_4->addItem(QString::number(sf), sf);
-    }
-
-    connect(ui->pushButton, &QPushButton::clicked, this, &TemplateMonitorHistoryWidget::applyFilter);
-    connect(ui->pushButton_2, &QPushButton::clicked, this, &TemplateMonitorHistoryWidget::resetFilter);
+    connect(ui->filterBar, &MonitorHistoryFilterBar::filterApplied,
+            this, &TemplateMonitorHistoryWidget::onFilterApplied);
+    connect(ui->filterBar, &MonitorHistoryFilterBar::filterReset,
+            this, &TemplateMonitorHistoryWidget::onFilterReset);
 }
 
-void TemplateMonitorHistoryWidget::applyFilter()
+void TemplateMonitorHistoryWidget::onFilterApplied()
 {
-    m_filter.dataType = ui->comboBox->currentData().toInt();
-    m_filter.freqBand = ui->comboBox_2->currentData().toInt();
-    m_filter.bw       = ui->comboBox_3->currentData().toInt();
-    m_filter.sf       = ui->comboBox_4->currentData().toInt();
+    m_filter = ui->filterBar->filter();
     m_page = 1;                         // 筛选条件变了，回到第一页
     loadPage();
 }
 
-void TemplateMonitorHistoryWidget::resetFilter()
+void TemplateMonitorHistoryWidget::onFilterReset()
 {
-    ui->comboBox->setCurrentIndex(0);
-    ui->comboBox_2->setCurrentIndex(0);
-    ui->comboBox_3->setCurrentIndex(0);
-    ui->comboBox_4->setCurrentIndex(0);
     const bool includeScan = m_filter.includeScan;
     m_filter = MonitorHistoryFilter();
     m_filter.includeScan = includeScan;

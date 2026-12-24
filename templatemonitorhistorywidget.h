@@ -47,12 +47,10 @@ signals:
 
 private:
     void initTable();
-    // 顶部筛选条：数据类型/频率/带宽/SF 选项与"筛选/全部"按钮
-    void initFilter();
-    // 按当前下拉框取值刷新筛选条件并重查第一页
-    void applyFilter();
-    // 所有下拉框回到"全部"并重查
-    void resetFilter();
+    // 顶部筛选条由 MonitorHistoryFilterBar 统一封装，本项目只需按目标决定是否含"扫描"
+    void initFilterBar();
+    void onFilterApplied();
+    void onFilterReset();
     // 分页条：每页条数 / 上一页 / 下一页 / 跳页
     void initPageHelper();
     // 按当前页去库里查一页，灌进模型并同步分页条（分页由 SQL 的 LIMIT/OFFSET 完成）
