@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QMap>
 #include <QDateTime>
+#include <QList>
 #include <functional>
 
 #include "loracommonstruct.h"
@@ -21,10 +22,13 @@ public:
     DeviceId deviceId() const { return m_deviceId; }
     bool isBound() const { return m_deviceId != 0; }
     const loraDeviceInfo &info() const { return m_info; }
-    int chipCount() const { return m_chipCount; }
+    // 芯片清单以 CH_STATUS 实时回填为准（固件逻辑芯片号，0~3），
+    // 上线未回填时为空——不再使用 LORA_CHIP_COUNT 静态默认值。
+    int chipCount() const { return m_chipIds.size(); }
+    const QList<quint8> &chipIds() const { return m_chipIds; }
 
     void setInfo(const loraDeviceInfo &info);
-    void setChipCount(int count) { m_chipCount = count; }
+    void setChipIds(const QList<quint8> &ids) { m_chipIds = ids; }
 
     // ---- 状态维护（由 DeviceService 调用，不涉及发送）----
     quint16 allocateSeq();
@@ -75,7 +79,7 @@ private:
     ConnectionId m_connId = 0;
     DeviceId m_deviceId = 0;
     loraDeviceInfo m_info {};
-    int m_chipCount = LORA_CHIP_COUNT;   // MCU 实际通道数
+    QList<quint8> m_chipIds;              // 固件逻辑芯片号清单（CH_STATUS 实时回填）
 
     QMap<quint8, ChipRuntime> m_chips;    // 芯片运行态
     QMap<quint16, PendingAck> m_pending;  // 在途请求表

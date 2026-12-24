@@ -12,18 +12,6 @@
 
 namespace {
 
-/* 固件逻辑芯片号（cmd.chip）：1=SX1262，5=LLCC68，见 LoraStruct.h 的芯片号约定。
- * 芯片号不是连续下标，候选集/下发/回灌都按逻辑号对齐，
- * 若拿槽位下标当芯片号，5 号芯片的任务收尾时会对不上运行记录。 */
-quint8 logicalChipId(int slot)
-{
-    static const quint8 kIds[LORA_CHIP_COUNT] = { 1, 5 };
-    if (slot < 0 || slot >= LORA_CHIP_COUNT) {
-        return 0;
-    }
-    return kIds[slot];
-}
-
 /* 候选集校验：目标未绑定设备 / 设备不在线都直接拒绝。
  * 条目只来自 is_enable=1 的记录（loadScanChannels/Items(all=false) 已过滤），
  * 这里只补"设备在线"这一维度——候选全离线时任务会永久排队，会话永不收场
@@ -64,6 +52,11 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
             this, &AppService::deviceBound);
     connect(m_devices, &DeviceManager::deviceInfoChanged,
             this, &AppService::deviceInfoChanged);
+
+    // 设备绑定即自动拉取 CH_STATUS：回填芯片号清单（chipIds），
+    // 扫描页在线表 / 调度候选不依赖静态枚举、也不需要用户先开一次设备状态页。
+    connect(m_devices, &DeviceManager::deviceBound,
+            this, [this](DeviceId id) { queryChStatus(id, {}); });
 
     // 协议结构 → UI DTO
     connect(m_devices, &DeviceManager::chipHit,
@@ -168,15 +161,12 @@ QList<ChipRef> AppService::allOnlineChips() const
     for (LoraDevice *dev : list) {
         if (!dev || !dev->isBound())
             continue;
-        // 按设备实际芯片数遍历槽位，再把槽位换成固件逻辑芯片号：
-        // 之前用槽位下标当芯片号（chip 从 1 到 chipCount-1），
-        // 2 芯片设备只会枚举出 1 号，LLCC68(5) 永远不出现。
-        // 变量名不能叫 slots：Qt 的 slots 是宏（Q_SLOTS），预处理后会被抹成空
-        const int slotCount = qMin(dev->chipCount(), LORA_CHIP_COUNT);
-        for (int slot = 0; slot < slotCount; ++slot) {
-            const quint8 chip = logicalChipId(slot);
-            if (chip == 0)
-                continue;
+        // 芯片号清单来自 CH_STATUS 实时回填（固件 huang 编号：0=LR1121、1~3=SX1262_0~2），
+        // 不再用 logicalChipId{1,5} 静态表——静态表是 MCU0 dev 分支的约定，
+        // 与 4 芯片固件编号不匹配（chip=5 不存在、LR1121(0) 永远不会被枚举）。
+        // 设备上线瞬间清单为空，deviceBound 自动拉取 CH_STATUS 补齐（见构造函数）。
+        const QList<quint8> &ids = dev->chipIds();
+        for (quint8 chip : ids) {
             out.append(ChipRef{dev->deviceId(), chip});
         }
     }
@@ -253,17 +243,14 @@ bool AppService::queryChStatus(DeviceId id,
         [this, id, cb](bool ok, int errorCode, const lora_ap_ch_status_t &res) {
             QList<ChipStatusSummary> chips;
             if (ok) {
-                if (LoraDevice *dev = m_devices->device(id)) {
-                    dev->setChipCount(qBound(1, static_cast<int>(res.channel_count), 4));
-                }
-
-                // 固件约定：空槽/未挂载芯片的 chip 字段为 0，按 channel_count 与 chip 过滤
+                // 固件只回填 ready 芯片：槽位连续、channel_count 即有效槽数。
+                // chip 字段是固件逻辑芯片号（0=LR1121，1~3=SX1262_0~2），
+                // 0 是合法芯片号，不能按 chip==0 过滤——那是 MCU0 dev 分支
+                // "芯片号 1/5、空槽为 0"时代的约定，会把 LR1121 误判成空槽。
                 const int count = qMin<int>(res.channel_count, 4);
+                QList<quint8> chipIds;
                 for (int i = 0; i < count; ++i) {
                     const lora_ap_stat_t &st = res.ch[i];
-                    if (st.chip == 0) {
-                        continue;
-                    }
 
                     ChipStatusSummary s;
                     s.chip = st.chip;
@@ -279,6 +266,13 @@ bool AppService::queryChStatus(DeviceId id,
                     s.curIdx = st.cur_idx;
                     s.tickMs = st.tick_ms;
                     chips.append(s);
+                    chipIds.append(st.chip);
+                }
+
+                // 芯片清单实时回填设备：allOnlineChips（扫描页在线表/调度候选）
+                // 与本页面共用同一份数据源，两条链路不再各自为政。
+                if (LoraDevice *dev = m_devices->device(id)) {
+                    dev->setChipIds(chipIds);
                 }
             }
 

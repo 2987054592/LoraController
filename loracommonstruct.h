@@ -8,10 +8,6 @@
 
 #include "lorapayload.h"
 
-/* 当前固件实际芯片数量：dev 分支 2 芯片（1=SX1262，5=LLCC68）。
- * 仅用于设备侧默认通道数，不改变 CH_STATUS 协议里固定的 4 个槽位。 */
-#define LORA_CHIP_COUNT 2
-
 using ConnectionId = quint64;   // TCP 连接句柄
 using DeviceId     = quint8;    // MCU 上报的真实 ID，0 表示未绑定
 

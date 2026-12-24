@@ -87,7 +87,7 @@ public:
     bool runningMonitorScanIsCrProbe(DeviceId deviceId, quint8 chip) const;
 
     // 弹性芯片查询：升级链派生重点任务时的候选来源（SignalTaskTracker 用）。
-    // allOnlineChips 由调用方从 DeviceManager 组装（设备在线 × chipCount）。
+    // allOnlineChips 由调用方从 DeviceManager 组装（设备在线 × CH_STATUS 实时回填的芯片清单）。
     QList<ChipRef> elasticChips(const QList<ChipRef> &allOnlineChips) const
     {
         return m_garrison.elasticChips(allOnlineChips);
