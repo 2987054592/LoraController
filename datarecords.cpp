@@ -59,6 +59,23 @@ QList<TaskRecordInfo> TaskRecordService::list(qint64 fromMs, qint64 toMs, qint64
     return out;
 }
 
+QList<TaskRecordInfo> TaskRecordService::listByIds(const QList<qint64> &ids) const
+{
+    QList<TaskRecordInfo> out;
+    if (ids.isEmpty()) {
+        return out;
+    }
+    QSqlDatabase db = m_dm->acquire(DbRole::Data);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return out;
+    }
+    TaskRecordMapper mapper(db);
+    out = mapper.selectByIds(ids);
+    m_dm->release(db);
+    return out;
+}
+
 /* ================= ScanDataService ================= */
 
 ScanDataService::ScanDataService(DataManager *dm, QObject *parent)

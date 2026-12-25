@@ -109,6 +109,8 @@ public:
     // ---- 任务记录查询（task_record，任务搜索页按启动时间筛选）----
     // templateId<=0 表示不限模板；返回"最近启动在前"的倒序列表
     QList<TaskRecordInfo> taskRecords(qint64 fromMs, qint64 toMs, qint64 templateId = -1) const;
+    // 按任务 id 集合精确取回（报告页用）：顺序与传入的 ids 保持一致
+    QList<TaskRecordInfo> taskRecordsByIds(const QList<qint64> &ids) const;
 
     // ---- 命中历史查询（三张主表 UNION ALL：scan/monitor/guard，dataType 区分，SQL 在 HistoryMapper）----
     // 按选中的任务 id 集合查询这些任务的主表行（可多选；一行 = 同频点同带宽同 SF 的一条信号，

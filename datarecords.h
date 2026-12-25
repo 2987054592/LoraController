@@ -26,6 +26,8 @@ public:
     // 按启动时间区间查任务记录（任务搜索页用；templateId<=0 表示不限模板）。
     // 结果为"最近启动在前"的倒序列表
     QList<TaskRecordInfo> list(qint64 fromMs, qint64 toMs, qint64 templateId = -1) const;
+    // 按任务 id 集合精确取回（报告页用）：顺序与传入的 ids 保持一致
+    QList<TaskRecordInfo> listByIds(const QList<qint64> &ids) const;
 
 private:
     DataManager *m_dm = nullptr;

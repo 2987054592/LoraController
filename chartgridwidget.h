@@ -2,6 +2,8 @@
 #define CHARTGRIDWIDGET_H
 
 #include <QList>
+#include <QSize>
+#include <QPixmap>
 #include <QWidget>
 
 #include "loracommonstruct.h"
@@ -27,6 +29,12 @@ public:
 
     void setData(const QList<MonitorHistoryRow> &rows);
     void clear();
+
+    // 导出取图接口（ReportPage 预览/导出共用）：
+    // exportGridPixmap      —— 整组件（3×3 九图 + 各图标题）合成为一张总览图
+    // exportIndividualPlots —— 按 UI 排布顺序（[维度][数据源]）输出 9 张独立柱状图
+    QPixmap exportGridPixmap(const QSize &size = QSize(1800, 1500)) const;
+    QList<QPixmap> exportIndividualPlots(const QSize &size = QSize(600, 450)) const;
 
 private:
     void connectChartSignals();

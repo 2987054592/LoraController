@@ -254,3 +254,30 @@ void ChartGridWidget::drawEmpty()
         }
     }
 }
+
+/* 导出 9 合一总览图：将整个组件（含布局与标题）按目标尺寸离屏渲染。
+ * 临时改到目标尺寸而不是直接 render 当前 rect —— 保证导出图轴标签清晰可读。 */
+QPixmap ChartGridWidget::exportGridPixmap(const QSize &size) const
+{
+    QWidget *self = const_cast<ChartGridWidget *>(this);
+    const QSize oldSize = self->size();
+    self->resize(size);
+    self->layout()->activate();
+    QPixmap pm = self->grab(self->rect());
+    self->resize(oldSize);
+    return pm;
+}
+
+/* 导出 9 张独立柱状图：QCustomPlot 离屏渲染，顺序与 UI 排布一致（[维度][数据源]）：
+ * [频率,带宽,SF] × [扫描,重点,控守] */
+QList<QPixmap> ChartGridWidget::exportIndividualPlots(const QSize &size) const
+{
+    QList<QPixmap> out;
+    out.reserve(9);
+    for (int dim = 0; dim < 3; ++dim) {
+        for (int src = 0; src < 3; ++src) {
+            out.append(m_plots[dim][src]->toPixmap(size.width(), size.height()));
+        }
+    }
+    return out;
+}

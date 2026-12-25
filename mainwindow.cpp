@@ -44,6 +44,7 @@ void MainWindow::initUi() {
     ui->page_7->setDataService(m_dataService);
     ui->page_8->setDataService(m_dataService);
     ui->page->setDataService(m_dataService);
+    ui->page_2->setDataService(m_dataService);
 
     // [临时测试] 芯片禁派验证：device=1 / chip=1 不参与监测类任务。
     // 预期：走调度器下发监测时 firstFreeChip 跳过该芯片，改派其它在线芯片；

@@ -258,6 +258,11 @@ QList<TaskRecordInfo> DataService::taskRecords(qint64 fromMs, qint64 toMs, qint6
     return m_taskRecordService->list(fromMs, toMs, templateId);
 }
 
+QList<TaskRecordInfo> DataService::taskRecordsByIds(const QList<qint64> &ids) const
+{
+    return m_taskRecordService->listByIds(ids);
+}
+
 // ---- 命中历史查询（三张主表 UNION ALL；按选中的任务 id 集合查询）----
 
 int DataService::monitorHistoryCount(const QList<qint64> &taskIds,

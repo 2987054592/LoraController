@@ -357,6 +357,49 @@ public:
         return out;
     }
 
+    // 按任务 id 集合精确取回（报告页：拿选中的任务补全模板名/启动时间等头部信息）。
+    // 顺序与传入的 ids 保持一致（报告按用户勾选顺序排列任务行）
+    QList<TaskRecordInfo> selectByIds(const QList<qint64> &ids)
+    {
+        QList<TaskRecordInfo> out;
+        if (ids.isEmpty()) {
+            return out;
+        }
+        QStringList placeholders;
+        placeholders.reserve(ids.size());
+        for (qint64 id : ids) {
+            placeholders.append(QString::number(id));
+        }
+        const QString sql = QStringLiteral(
+            "SELECT id, template_id, template_name, template_type, started_at, "
+            "finished_at, status, summary FROM task_record "
+            "WHERE id IN (%1)").arg(placeholders.join(QLatin1Char(',')));
+
+        QSqlQuery q(m_db);
+        if (!q.exec(sql)) {
+            return {};
+        }
+        QMap<qint64, TaskRecordInfo> byId;
+        while (q.next()) {
+            TaskRecordInfo info;
+            info.id           = q.value(0).toLongLong();
+            info.templateId   = q.value(1).toLongLong();
+            info.templateName = q.value(2).toString();
+            info.templateType = q.value(3).toInt();
+            info.startedAtMs  = q.value(4).toLongLong();
+            info.finishedAtMs = q.value(5).toLongLong();
+            info.status       = q.value(6).toInt();
+            info.summary      = q.value(7).toString();
+            byId.insert(info.id, info);
+        }
+        for (qint64 id : ids) {
+            if (byId.contains(id)) {
+                out.append(byId.value(id));
+            }
+        }
+        return out;
+    }
+
 private:
     QSqlDatabase m_db;
 };
