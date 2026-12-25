@@ -98,6 +98,15 @@ bool ScanDataService::addHit(qint64 taskId, const HitSummary &hit,
     return ok;
 }
 
+bool ScanDataService::addHitInTxn(const QSqlDatabase &db, qint64 taskId,
+                                  const HitSummary &hit, const QByteArray &payload,
+                                  qint64 capturedAtMs)
+{
+    // 调用方（§24 T2 批量 flush）持有该连接与事务，本方法不 acquire/release、不碰事务。
+    ScanDataMapper mapper(db);
+    return mapper.upsertHitInTxn(taskId, hit, payload, capturedAtMs);
+}
+
 QList<HitSummary> ScanDataService::hitsForTask(qint64 taskId) const
 {
     QList<HitSummary> out;
@@ -132,6 +141,15 @@ bool MonitorDataService::addHit(qint64 taskId, const HitSummary &hit,
     const bool ok = mapper.upsertHit(taskId, hit, hit.payload, capturedAtMs);
     m_dm->release(db);
     return ok;
+}
+
+bool MonitorDataService::addHitInTxn(const QSqlDatabase &db, qint64 taskId,
+                                     const HitSummary &hit, const QByteArray &payload,
+                                     qint64 capturedAtMs)
+{
+    // 调用方（§24 T2 批量 flush）持有该连接与事务，本方法不 acquire/release、不碰事务。
+    MonitorDataMapper mapper(db);
+    return mapper.upsertHitInTxn(taskId, hit, payload, capturedAtMs);
 }
 
 QList<HitSummary> MonitorDataService::hitsForTask(qint64 taskId) const
@@ -236,6 +254,15 @@ bool GuardDataService::addCapture(qint64 taskId, const HitSummary &hit,
     const bool ok = mapper.upsertHit(taskId, hit, payload, capturedAtMs);
     m_dm->release(db);
     return ok;
+}
+
+bool GuardDataService::addCaptureInTxn(const QSqlDatabase &db, qint64 taskId,
+                                       const HitSummary &hit, const QByteArray &payload,
+                                       qint64 capturedAtMs)
+{
+    // 调用方（§24 T2 批量 flush）持有该连接与事务，本方法不 acquire/release、不碰事务。
+    GuardDataMapper mapper(db);
+    return mapper.upsertHitInTxn(taskId, hit, payload, capturedAtMs);
 }
 
 QList<HitSummary> GuardDataService::capturesForTask(qint64 taskId) const

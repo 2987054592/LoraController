@@ -6,6 +6,7 @@
 #include "itaskparamsource.h"
 
 #include <QDateTime>
+#include <QDebug>
 #include <QSet>
 #include <QSqlDatabase>
 
@@ -220,20 +221,51 @@ bool DataService::removeGuardItem(qint64 id)
     return m_templateService->removeGuardItem(id);
 }
 
-// ---- 会话/命中落库 ----
+// 会话开场：仅落库产生会话记录 id，交由调用方（SessionRecordBridge）持有并随收尾失效。
+qint64 DataService::recordSessionImpl(qint64 templateId, const QString &name,
+                                      TemplateType type, qint64 startedAtMs)
+{
+    return m_taskRecordService->create(templateId, name, type, startedAtMs);
+}
 
 qint64 DataService::recordSession(qint64 templateId, const QString &name,
                                   TemplateType type, qint64 startedAtMs)
 {
-    // 会话记录 id 由调用方（SessionRecordBridge）持有并随会话收尾失效；
-    // 本类不再保存"最近一次 id"（旧实现从不复位，会污染下一会话的命中归属）。
-    return m_taskRecordService->create(templateId, name, type, startedAtMs);
+    // 线程收敛：非写者线程调用时 BlockingQueued 投递到 T2 同步执行（返回值语义同直跑）。
+    if (m_writerThread && QThread::currentThread() != m_writerThread) {
+        qint64 result = 0;
+        QMetaObject::invokeMethod(
+            m_writerThread,
+            [this, templateId, name, type, startedAtMs, &result] {
+                result = recordSessionImpl(templateId, name, type, startedAtMs);
+            },
+            Qt::BlockingQueuedConnection);
+        return result;
+    }
+    return recordSessionImpl(templateId, name, type, startedAtMs);
+}
+
+bool DataService::finishSessionImpl(qint64 recordId, qint64 finishedAtMs,
+                                    int status, const QString &summary)
+{
+    return m_taskRecordService->finish(recordId, finishedAtMs, status, summary);
 }
 
 bool DataService::finishSession(qint64 recordId, qint64 finishedAtMs,
                                 int status, const QString &summary)
 {
-    return m_taskRecordService->finish(recordId, finishedAtMs, status, summary);
+    // 线程收敛：非写者线程调用时 BlockingQueued 投递到 T2 同步执行（返回值语义同直跑）。
+    if (m_writerThread && QThread::currentThread() != m_writerThread) {
+        bool result = false;
+        QMetaObject::invokeMethod(
+            m_writerThread,
+            [this, recordId, finishedAtMs, status, summary, &result] {
+                result = finishSessionImpl(recordId, finishedAtMs, status, summary);
+            },
+            Qt::BlockingQueuedConnection);
+        return result;
+    }
+    return finishSessionImpl(recordId, finishedAtMs, status, summary);
 }
 
 bool DataService::recordHit(RecordTableType table, qint64 recordId,
@@ -249,6 +281,69 @@ bool DataService::recordHit(RecordTableType table, qint64 recordId,
         return m_guardDataService->addCapture(recordId, hit, payload, now);
     }
     return false;
+}
+
+// T2 落库单写者 flush（§24）：一次借连接、一次开事务写完批次，把 N 次提交压成 1 次。
+// 任一条失败整批回滚（SQLite 失败极罕见，丢批可接受），成功提交后返回成功条数。
+int DataService::batchRecordHitsImpl(qint64 recordId, const QList<PendingHit> &batch)
+{
+    if (batch.isEmpty()) {
+        return 0;
+    }
+    QSqlDatabase db = m_dm->acquire(DbRole::Data);
+    if (!db.isValid() || !db.isOpen()) {
+        m_dm->release(db);
+        return 0;
+    }
+    if (!db.transaction()) {
+        qWarning() << "[DataService] 批量命中开启事务失败:" << db.lastError().text();
+        m_dm->release(db);
+        return 0;
+    }
+    for (const PendingHit &h : batch) {
+        bool ok = false;
+        switch (h.table) {
+        case RecordTableType::ScanData:
+            ok = m_scanDataService->addHitInTxn(db, recordId, h.hit, h.payload, h.capturedAtMs);
+            break;
+        case RecordTableType::MonitorData:
+            ok = m_monitorDataService->addHitInTxn(db, recordId, h.hit, h.payload, h.capturedAtMs);
+            break;
+        case RecordTableType::GuardData:
+            ok = m_guardDataService->addCaptureInTxn(db, recordId, h.hit, h.payload, h.capturedAtMs);
+            break;
+        }
+        if (!ok) {
+            db.rollback();
+            m_dm->release(db);
+            qWarning() << "[DataService] 批量命中写入失败，整批回滚（条数=" << batch.size() << "）";
+            return 0;
+        }
+    }
+    if (!db.commit()) {
+        qWarning() << "[DataService] 批量命中提交失败:" << db.lastError().text();
+        db.rollback();
+        m_dm->release(db);
+        return 0;
+    }
+    m_dm->release(db);
+    return batch.size();
+}
+
+int DataService::batchRecordHits(qint64 recordId, const QList<PendingHit> &batch)
+{
+    // 线程收敛：非写者线程调用时 BlockingQueued 投递到 T2 同步执行（返回值语义同直跑）。
+    if (m_writerThread && QThread::currentThread() != m_writerThread) {
+        int result = 0;
+        QMetaObject::invokeMethod(
+            m_writerThread,
+            [this, recordId, batch, &result] {
+                result = batchRecordHitsImpl(recordId, batch);
+            },
+            Qt::BlockingQueuedConnection);
+        return result;
+    }
+    return batchRecordHitsImpl(recordId, batch);
 }
 
 // ---- 任务记录查询（按启动时间筛选，任务搜索页用）----

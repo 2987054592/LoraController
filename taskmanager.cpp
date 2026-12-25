@@ -153,7 +153,9 @@ void TaskManager::beginSessionIfNeeded()
     m_session.startedMs = nowMs();
     m_session.active = true;
 
-    emit sessionChanged(m_session.id, true);
+    emit sessionChanged(m_session.id, true,
+                        m_session.templateId, int(m_session.templateType),
+                        m_session.templateName);
 }
 
 void TaskManager::beginSession(const TaskTemplate &tpl)
@@ -167,7 +169,9 @@ void TaskManager::beginSession(const TaskTemplate &tpl)
     m_session.startedMs = nowMs();
     m_session.active = true;
 
-    emit sessionChanged(m_session.id, true);
+    emit sessionChanged(m_session.id, true,
+                        m_session.templateId, int(m_session.templateType),
+                        m_session.templateName);
 }
 
 void TaskManager::endSessionIfIdle()
@@ -201,7 +205,9 @@ void TaskManager::endSession(int status)
            << " 累计任务=" << m_session.taskCount
            << " 剩余任务=" << static_cast<int>(m_tasks.size())
            << " 驻守已清账");
-    emit sessionChanged(m_session.id, false);
+    emit sessionChanged(m_session.id, false,
+                        m_session.templateId, int(m_session.templateType),
+                        m_session.templateName);
     emit sessionEnded(m_session.id, status);
 }
 

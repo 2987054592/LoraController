@@ -150,7 +150,9 @@ signals:
     void taskStarted(qint64 taskId, int taskType);
     void taskDone(qint64 taskId, DeviceId id, quint8 chip, quint32 hits);
     void taskFailed(qint64 taskId, DeviceId id, quint8 chip, int errorCode);
-    void sessionChanged(qint64 sessionId, bool active);
+    void sessionChanged(qint64 sessionId, bool active,
+                        qint64 templateId, int templateType,
+                        const QString &templateName);
     void sessionEnded(qint64 sessionId, int status);   // 会话收尾（转发 TaskManager，落库桥消费）
     void listenError(const QString &errorString);
 

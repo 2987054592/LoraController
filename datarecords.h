@@ -40,6 +40,9 @@ class ScanDataService : public QObject
 public:
     explicit ScanDataService(DataManager *dm, QObject *parent = nullptr);
     bool addHit(qint64 taskId, const HitSummary &hit, qint64 capturedAtMs);
+    // 批量 flush 用（§24）：调用方已持连接并开事务，本方法在该连接上写单条，不参与事务管理
+    bool addHitInTxn(const QSqlDatabase &db, qint64 taskId, const HitSummary &hit,
+                     const QByteArray &payload, qint64 capturedAtMs);
     QList<HitSummary> hitsForTask(qint64 taskId) const;
 
 private:
@@ -53,6 +56,9 @@ class MonitorDataService : public QObject
 public:
     explicit MonitorDataService(DataManager *dm, QObject *parent = nullptr);
     bool addHit(qint64 taskId, const HitSummary &hit, qint64 capturedAtMs);
+    // 批量 flush 用（§24）：调用方已持连接并开事务，本方法在该连接上写单条，不参与事务管理
+    bool addHitInTxn(const QSqlDatabase &db, qint64 taskId, const HitSummary &hit,
+                     const QByteArray &payload, qint64 capturedAtMs);
     QList<HitSummary> hitsForTask(qint64 taskId) const;
 
     // 统一历史视图（三张主表 UNION ALL，dataType 区分扫描/重点监测/控守；SQL 在 HistoryMapper）。
@@ -79,6 +85,9 @@ public:
     explicit GuardDataService(DataManager *dm, QObject *parent = nullptr);
     bool addCapture(qint64 taskId, const HitSummary &hit,
                     const QByteArray &payload, qint64 capturedAtMs);
+    // 批量 flush 用（§24）：调用方已持连接并开事务，本方法在该连接上写单条，不参与事务管理
+    bool addCaptureInTxn(const QSqlDatabase &db, qint64 taskId, const HitSummary &hit,
+                         const QByteArray &payload, qint64 capturedAtMs);
     QList<HitSummary> capturesForTask(qint64 taskId) const;
 
 private:

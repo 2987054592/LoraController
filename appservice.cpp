@@ -138,9 +138,10 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
     connect(m_tasks, &TaskManager::taskFailed,
             this, &AppService::taskFailed);
     connect(m_tasks, &TaskManager::sessionChanged,
-            this, [this](qint64 sessionId, bool active) {
-                m_currentTemplateId.store(m_tasks->currentTemplateId());
-                emit sessionChanged(sessionId, active);
+            this, [this](qint64 sessionId, bool active, qint64 templateId,
+                         int templateType, const QString &templateName) {
+                m_currentTemplateId.store(templateId);
+                emit sessionChanged(sessionId, active, templateId, templateType, templateName);
             });
     connect(m_tasks, &TaskManager::sessionEnded,
             this, &AppService::sessionEnded);

@@ -73,19 +73,16 @@ inline qint64 findMainId(const QSqlDatabase &db, const QString &mainTable,
     return -1;
 }
 
-// 命中写入：主表归并 + 明细行插入，同一事务。
+// 事务内命中写入：主表归并 + 明细行插入。
+// 调用方拥有事务（单条走 writeHit 自开自提交；批量 flush 由外层一次性开/交/回滚），
+// 本函数只管执行 SQL，失败返回 false 且不回滚——回滚决定权归事务所有者。
 // payload 归一：kind=2 未解出帧时 payload 是 null QByteArray，SQLite 驱动会绑成 NULL，
 // 明细表 payload 列是 NOT NULL，INSERT 统一用 COALESCE(:pay, x'') 兜住。
-inline bool writeHit(QSqlDatabase db, const QString &mainTable,
-                     const QString &detailTable, qint64 taskId,
-                     const HitSummary &hit, const QByteArray &payload,
-                     qint64 capturedAtMs)
+inline bool writeHitInTxn(QSqlDatabase db, const QString &mainTable,
+                          const QString &detailTable, qint64 taskId,
+                          const HitSummary &hit, const QByteArray &payload,
+                          qint64 capturedAtMs)
 {
-    if (!db.transaction()) {
-        qWarning() << "[HitMapper] 开启事务失败:" << db.lastError().text();
-        return false;
-    }
-
     QSqlQuery q(db);
     qint64 mainId = findMainId(db, mainTable, taskId, hit);
     if (mainId > 0) {
@@ -106,7 +103,6 @@ inline bool writeHit(QSqlDatabase db, const QString &mainTable,
             q.bindValue(QStringLiteral(":id"), mainId);
         }
         if (!execOrWarn(q, "主表更新")) {
-            db.rollback();
             return false;
         }
     } else {
@@ -122,13 +118,11 @@ inline bool writeHit(QSqlDatabase db, const QString &mainTable,
         bindSnapshot(q, hit);
         q.bindValue(QStringLiteral(":cap"), capturedAtMs);
         if (!execOrWarn(q, "主表插入")) {
-            db.rollback();
             return false;
         }
         mainId = q.lastInsertId().toLongLong();
         if (mainId <= 0) {
             qWarning() << "[HitMapper] 主表插入后未取到 id";
-            db.rollback();
             return false;
         }
     }
@@ -152,17 +146,32 @@ inline bool writeHit(QSqlDatabase db, const QString &mainTable,
     q.bindValue(QStringLiteral(":pay"),  payload);
     q.bindValue(QStringLiteral(":cap"),  capturedAtMs);
     if (!execOrWarn(q, "明细插入")) {
-        db.rollback();
-        return false;
-    }
-
-    if (!db.commit()) {
-        qWarning() << "[HitMapper] 提交事务失败:" << db.lastError().text();
-        db.rollback();
         return false;
     }
     return true;
 }
+
+    // 单条命中的独立事务写入（原有行为保底）：开事务 → 调事务内写入 → 提交。
+    inline bool writeHit(QSqlDatabase db, const QString &mainTable,
+                         const QString &detailTable, qint64 taskId,
+                         const HitSummary &hit, const QByteArray &payload,
+                         qint64 capturedAtMs)
+    {
+        if (!db.transaction()) {
+            qWarning() << "[HitMapper] 开启事务失败:" << db.lastError().text();
+            return false;
+        }
+        if (!writeHitInTxn(db, mainTable, detailTable, taskId, hit, payload, capturedAtMs)) {
+            db.rollback();
+            return false;
+        }
+        if (!db.commit()) {
+            qWarning() << "[HitMapper] 提交事务失败:" << db.lastError().text();
+            db.rollback();
+            return false;
+        }
+        return true;
+    }
 
 // 删除一条信号：明细表按 main_id 清子行，再删主表行（同一事务）
 inline bool removeMainWithDetails(QSqlDatabase db, const QString &mainTable,
@@ -418,6 +427,15 @@ public:
                                       taskId, hit, payload, capturedAtMs);
     }
 
+    // 批量 flush 用：调用方已持有连接与事务，本方法不参与开启/提交/回滚。
+    bool upsertHitInTxn(qint64 taskId, const HitSummary &hit, const QByteArray &payload,
+                        qint64 capturedAtMs)
+    {
+        return recorddetail::writeHitInTxn(m_db, QStringLiteral("scan_data"),
+                                           QStringLiteral("scan_record"),
+                                           taskId, hit, payload, capturedAtMs);
+    }
+
     QList<HitSummary> selectByTask(qint64 taskId)
     {
         QSqlQuery q(m_db);
@@ -453,6 +471,15 @@ public:
         return recorddetail::writeHit(m_db, QStringLiteral("primary_monitor_data"),
                                       QStringLiteral("primary_monitor_record"),
                                       taskId, hit, payload, capturedAtMs);
+    }
+
+    // 批量 flush 用：调用方已持有连接与事务，本方法不参与开启/提交/回滚。
+    bool upsertHitInTxn(qint64 taskId, const HitSummary &hit, const QByteArray &payload,
+                        qint64 capturedAtMs)
+    {
+        return recorddetail::writeHitInTxn(m_db, QStringLiteral("primary_monitor_data"),
+                                           QStringLiteral("primary_monitor_record"),
+                                           taskId, hit, payload, capturedAtMs);
     }
 
     QList<HitSummary> selectByTask(qint64 taskId)
@@ -492,6 +519,15 @@ public:
         return recorddetail::writeHit(m_db, QStringLiteral("guard_data"),
                                       QStringLiteral("guard_record"),
                                       taskId, hit, payload, capturedAtMs);
+    }
+
+    // 批量 flush 用：调用方已持有连接与事务，本方法不参与开启/提交/回滚。
+    bool upsertHitInTxn(qint64 taskId, const HitSummary &hit, const QByteArray &payload,
+                        qint64 capturedAtMs)
+    {
+        return recorddetail::writeHitInTxn(m_db, QStringLiteral("guard_data"),
+                                           QStringLiteral("guard_record"),
+                                           taskId, hit, payload, capturedAtMs);
     }
 
     QList<HitSummary> selectByTask(qint64 taskId)

@@ -4,6 +4,8 @@
 #include <QObject>
 #include <QList>
 #include <QByteArray>
+#include <QMetaObject>
+#include <QThread>
 #include <functional>
 
 #include "templateservice.h"
@@ -24,6 +26,15 @@ enum class RecordTableType {
     ScanData,       // scan_data
     MonitorData,    // primary_monitor_data
     GuardData,      // guard_data
+};
+
+// T2 落库单写者（§24）攒批缓冲的单条：表 + 归并/归一后的命中 + 载荷 + 捕获时刻。
+// 整批 flush 时由 DataService 借同一连接、同一事务一次性提交。
+struct PendingHit {
+    RecordTableType table = RecordTableType::ScanData;
+    HitSummary hit;
+    QByteArray payload;
+    qint64 capturedAtMs = 0;
 };
 
 // 数据层业务门面（根层次）：外界只面对这一个数据 service。
@@ -105,6 +116,9 @@ public:
     // TaskManager 的内存 taskId）。命中表 task 键控，不冗余 template_id。
     bool recordHit(RecordTableType table, qint64 recordId,
                    const HitSummary &hit, const QByteArray &payload = QByteArray());
+    // 批量落命中（T2 单写者 flush）：同一连接同一事务写一批，SQL 由各 Mapper 事务内版承担。
+    // 任一条失败则整批回滚、返回 0；全部成功提交后返回批次条数。recordId 同上（task_record.id）。
+    int batchRecordHits(qint64 recordId, const QList<PendingHit> &batch);
 
     // ---- 任务记录查询（task_record，任务搜索页按启动时间筛选）----
     // templateId<=0 表示不限模板；返回"最近启动在前"的倒序列表
@@ -134,6 +148,12 @@ public:
         m_onlineChips = std::move(source);
     }
 
+    // 注入 T2 写者线程（组合根装配时调用）。三个写入口（recordSession /
+    // finishSession / batchRecordHits）的具体实现内自行做线程收敛：调用方线程
+    // == 写者线程时原地直跑；其他线程调用时 BlockingQueued 投递到写者线程同步
+    // 执行（单写者契约，调用方无需关心线程归属）。未注入则直跑，行为同旧版。
+    void setWriterThread(QThread *writerThread) { m_writerThread = writerThread; }
+
 private:
     DataManager *m_dm = nullptr;            // 使用，不拥有
     std::function<QList<ChipRef>()> m_onlineChips;   // 在线芯片来源（组合根注入，不拥有）
@@ -145,6 +165,15 @@ private:
     MonitorDataService *m_monitorDataService = nullptr;
     GuardDataService *m_guardDataService = nullptr;
     TxDataService *m_txDataService = nullptr;
+
+    QThread *m_writerThread = nullptr;      // T2 写者线程（组合根注入，不拥有）
+
+    // 三个 T2 专属写入口的实现本体：只做实际 SQL 工作，线程亲和路由由同名公开门面负责。
+    qint64 recordSessionImpl(qint64 templateId, const QString &name,
+                             TemplateType type, qint64 startedAtMs);
+    bool finishSessionImpl(qint64 recordId, qint64 finishedAtMs,
+                           int status, const QString &summary);
+    int batchRecordHitsImpl(qint64 recordId, const QList<PendingHit> &batch);
 };
 
 #endif // DATASERVICE_H

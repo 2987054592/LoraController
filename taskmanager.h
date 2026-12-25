@@ -116,7 +116,11 @@ signals:
     void taskStarted(qint64 taskId, int taskType);
     void taskDone(qint64 taskId, DeviceId deviceId, quint8 chip, quint32 hits);
     void taskFailed(qint64 taskId, DeviceId deviceId, quint8 chip, int errorCode);
-    void sessionChanged(qint64 sessionId, bool active);
+    // 会话状态；active=true 时附带模板完整信息（§24 拆 T2 反向读）：
+    // 升级后的 SessionRecordBridge/T2 由信号直接拿模板，不再回头跨对象问 currentTemplateId。
+    void sessionChanged(qint64 sessionId, bool active,
+                        qint64 templateId, int templateType,
+                        const QString &templateName);
     void sessionEnded(qint64 sessionId, int status);   // 会话收尾（status 沿用 TaskState int 值）
     // 温和停止（§16.4 拍板 B）：UI 停止按钮 → 断链信号。SignalTaskTracker 收到后
     // 把全登记条目打 CreateDown，等在跑任务自然收尾转 Shutdown 不再续派。

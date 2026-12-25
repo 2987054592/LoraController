@@ -96,6 +96,14 @@ bool DataManager::openConnection(const QString &baseName, DbRole role)
         QSqlQuery pragma(db);
         pragma.exec(QStringLiteral("PRAGMA busy_timeout=5000"));
     }
+    // 数据域库走 WAL（写者改 -wal 追加、读者照常读主文件），配套条写盘省 fsync：
+    // T2 落库单写者（§24）写数据域库时，主线程 UI 查询不再被整库写锁拖住。
+    // journal_mode 持久化在库文件头，每条连接执行仅为幂等确认；System 库低频写不改。
+    if (role == DbRole::Data) {
+        QSqlQuery wal(db);
+        wal.exec(QStringLiteral("PRAGMA journal_mode=WAL"));
+        wal.exec(QStringLiteral("PRAGMA synchronous=NORMAL"));
+    }
     const bool ok = (role == DbRole::System) ? createSystemTables(db)
                                              : createDataTables(db);
     if (!ok) {

@@ -57,6 +57,10 @@ private:
     // 只提供事件循环；run 内成员（DeviceManager/TaskManager/AppService/SignalTaskTracker）
     // 已经 moveToThread 迁入，事件循环退场交给 stopThreads（quit + wait）。
     std::unique_ptr<QThread> m_t4Thread;
+
+    // 阶段一-T2（§24 落库单写者）：会话/命中落库专用线程。SessionRecordBridge 迁入，
+    // 成为数据域库唯一写者（攒批 flush + 批量事务）；主线程 UI 查询靠 WAL 与写并行。
+    std::unique_ptr<QThread> m_t2Thread;
 };
 
 #endif // APPMANAGER_H

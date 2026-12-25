@@ -84,13 +84,31 @@ void AppManager::startThreads()
     m_signalTracker->moveToThread(m_t4Thread.get());
 
     m_t4Thread->start();
+
+    // T2 落库单写者（§24）：SessionRecordBridge 搬入独立线程，成为数据域库唯一写者。
+    // 连接（sessionChanged/hitReceived → recordBridge）在构造阶段已就位，搬后跨线程
+    // 自动退化为 queued；flush 定时器在 T2 事件循环内启（startFlushTimer 跨线程投递执行）。
+    m_t2Thread = std::make_unique<QThread>();
+    m_t2Thread->setObjectName(QStringLiteral("T2-DbWriter"));
+    m_dataService->setWriterThread(m_t2Thread.get());   // T2 专属写入口的亲和路由目标
+    m_recordBridge->moveToThread(m_t2Thread.get());
+    m_t2Thread->start();
+    QMetaObject::invokeMethod(m_recordBridge.get(), "startFlushTimer", Qt::QueuedConnection);
 }
 
 void AppManager::stopThreads()
 {
+    // 先停 T4 再停 T2：T4 停后不再产生新命中投递；T2 同步兜底 flush 一次攒批
+    //（BlockingQueuedConnection 在 T2 上执行，清空 >120ms 内未到定时器的尾巴），再停循环。
     if (m_t4Thread && m_t4Thread->isRunning()) {
         m_t4Thread->quit();
         m_t4Thread->wait();
+    }
+    if (m_t2Thread && m_t2Thread->isRunning()) {
+        QMetaObject::invokeMethod(m_recordBridge.get(), "flushPending",
+                                  Qt::BlockingQueuedConnection);
+        m_t2Thread->quit();
+        m_t2Thread->wait();
     }
 }
 
