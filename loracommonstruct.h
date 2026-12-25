@@ -23,9 +23,7 @@ struct ChipRef {
     }
     bool operator!=(const ChipRef &o) const { return !(*this == o); }
 };
-inline quint64 chipKey(const ChipRef &ref) {
-    return (static_cast<quint64>(ref.deviceId) << 8) | ref.chip;
-}
+quint64 chipKey(const ChipRef &ref);
 
 #pragma pack(push, 1)
 /* 设备信息上报 payload：与 MCU 端 lora_device_info_t 完全一致, 定长 57B

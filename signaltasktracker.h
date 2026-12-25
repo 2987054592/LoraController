@@ -91,12 +91,7 @@ private:
  * 必须带 rootBwIdx：组表 9 个组头中 SF11 出现 3 次、SF12 出现 3 次，
  * 只带 rootSf 会把不同组的命中误并同桶（P2.14 关键修正）。
  * bw 不进根身份，仅作触发命中快照（SignalEntry.bw）供派发组装 req.bw。 */
-inline quint64 scanSignalKey(quint32 freqHz, int rootBwIdx, quint8 rootSf)
-{
-    return (static_cast<quint64>(freqHz) << 16)
-         | (static_cast<quint64>(static_cast<quint8>(rootBwIdx)) << 8)
-         | rootSf;
-}
+quint64 scanSignalKey(quint32 freqHz, int rootBwIdx, quint8 rootSf);
 
 /* 第二阈值键 = 测点级粗键（2026-12-23 差异 #6 修订）：
  * 只留 (freqHz, bw, sf, syncWord, header)——同测点不同 cr/crc/iq/pktLen 确认

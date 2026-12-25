@@ -24,9 +24,7 @@ struct ChipTaskPolicy {
     QList<int> forbiddenTaskTypes;   // 该芯片禁止执行的任务类型列表
 };
 
-inline bool chipAllowsTask(const ChipTaskPolicy &policy, TaskType type) {
-    return !policy.forbiddenTaskTypes.contains(static_cast<int>(type));
-}
+bool chipAllowsTask(const ChipTaskPolicy &policy, TaskType type);
 
 enum class TaskState {
     Queued = 0,
@@ -45,16 +43,7 @@ enum TaskError {
     TaskErrTimeout       = -6
 };
 
-inline QString taskTypeName(TaskType type) {
-    switch (type) {
-    case TaskType::Scan:        return QStringLiteral("扫描");
-    case TaskType::MonitorScan: return QStringLiteral("重点扫描");
-    case TaskType::Monitor:     return QStringLiteral("重点监测");
-    case TaskType::Guard:       return QStringLiteral("控守");
-    case TaskType::Tx:          return QStringLiteral("发射");
-    default:                    return QStringLiteral("未知");
-    }
-}
+QString taskTypeName(TaskType type);
 
 // 任务基础优先级；不按任务类型加权。
 inline constexpr int    kTaskBasePriority = 100;
@@ -64,12 +53,7 @@ inline constexpr int    kTaskMaxAging     = 50;    // 老化上限
 // 各任务类型初始优先级：相对差对齐 New（APQLoraGlobalData.h:46-49 的 2/2/2/3，
 // 唯有控守高一级）。此处 Guard 高 10 点 = 老化上限内前 50 秒（5s/点）恒优先，
 // 之后被老化追平——防饿死语义与 New 一致。
-inline int taskTypePriority(TaskType type) {
-    return (type == TaskType::Guard) ? kTaskBasePriority + 10 : kTaskBasePriority;
-}
-
-inline quint64 taskChipKey(quint8 deviceId, quint8 chip) {
-    return (static_cast<quint64>(deviceId) << 8) | chip;
-}
+int taskTypePriority(TaskType type);
+quint64 taskChipKey(quint8 deviceId, quint8 chip);
 
 #endif // TASKTYPES_H

@@ -12,20 +12,7 @@
 //   - kind=2（CAD 检出但 RX 超时）时保留基底默认，交由遍历任务去确认；
 //   - dataLen>0 时用实际负载长度作为 pktLen。
 // 升级路径不查条目表：命中帧缺的只有 sync_word（模板级）、pktLen（用 dataLen）、execTimes（默认值）。
-inline RxTaskRequest applyHit(RxTaskRequest base, const HitSummary &hit) {
-    base.freqHz = hit.freqHz;
-    if (hit.sf != 0) base.sf = hit.sf;
-    if (hit.bw != 0) base.bw = hit.bw;
-    if (hit.kind == 1) {
-        if (hit.cr != 0) base.cr = hit.cr;
-        base.ldro   = hit.ldro;
-        base.crc    = hit.crc;
-        base.header = hit.header;
-        base.iq     = hit.iq;
-    }
-    if (hit.dataLen != 0) base.pktLen = hit.dataLen;
-    return base;
-}
+RxTaskRequest applyHit(RxTaskRequest base, const HitSummary &hit);
 
 // 任务参数源：全部任务参数的唯一读取口。**唯一实现是 DbParamSource（从 db 读）**——
 // 数据流为"UI 录入 → DB → 启动/升级时从 DB 读"，不存在 UI 侧参数（UiParamSource 已删除）。

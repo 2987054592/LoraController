@@ -28,8 +28,11 @@ SOURCES += \
     devicestatusdialog.cpp \
     guardcapturepage.cpp \
     historypage.cpp \
+    itaskparamsource.cpp \
     keymonitorpage.cpp \
     keymonitormodel.cpp \
+    loracommonstruct.cpp \
+    loradebug.cpp \
     loradevice.cpp \
     lorascanmodel.cpp \
     main.cpp \
@@ -37,14 +40,17 @@ SOURCES += \
     monitorhistoryfilterbar.cpp \
     navwidget.cpp \
     pagehelper.cpp \
+    recordmappers.cpp \
     reportpage.cpp \
     scandetectpage.cpp \
     scanpage.cpp \
     sessionrecordbridge.cpp \
+    signaltasktracker.cpp \
     statisticspage.cpp \
     taskdispatcher.cpp \
     taskmanager.cpp \
     tasksearchpage.cpp \
+    tasktypes.cpp \
     templatechanneleditdialog.cpp \
     templatechannelmodel.cpp \
     templatecreatedialog.cpp \
