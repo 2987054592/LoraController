@@ -9,6 +9,8 @@ pagehelper::pagehelper(QWidget *parent)
     , ui(new Ui::pagehelper)
 {
     ui->setupUi(this);
+    // 自定义 QWidget 子类作为子控件时，需开启该属性 QSS 的 background 才会实际绘制
+    setAttribute(Qt::WA_StyledBackground, true);
     connect(ui->comboBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this](int) {
                 emit pageSizeChanged(getComboxItemPayload());

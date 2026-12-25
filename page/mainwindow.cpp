@@ -37,6 +37,7 @@ void MainWindow::initUi() {
 
     // 底部导航条只发“页面索引”信号，页面切换统一在这里处理
     connect(ui->navWidget, &NavWidget::pageRequested, this, [this](int index) {
+        ui->navWidget->setCurrentPage(index);
         ui->stackedWidget->setCurrentIndex(index);
     });
     // 页面只拿两个门面（任务/数据），由 MainWindow 统一注入

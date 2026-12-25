@@ -3,9 +3,11 @@
 #include "ui_basedialog.h"
 
 #include <QGuiApplication>
+#include <QHideEvent>
 #include <QKeyEvent>
 #include <QPushButton>
 #include <QScreen>
+#include <QWidget>
 
 BaseDialog::BaseDialog(QWidget *parent)
     : QDialog(parent)
@@ -48,7 +50,18 @@ void BaseDialog::setSizeRatio(qreal ratio)
 
 BaseDialog::~BaseDialog()
 {
+    clearDimOverlay();
     delete ui;
+}
+
+void BaseDialog::clearDimOverlay()
+{
+    if (m_dimOverlay) {
+        // 防止遮罩析构时触发 hideEvent 再进来一次
+        QWidget *overlay = m_dimOverlay;
+        m_dimOverlay = nullptr;
+        delete overlay;
+    }
 }
 
 void BaseDialog::setTitle(const QString &text)
@@ -104,13 +117,33 @@ void BaseDialog::showEvent(QShowEvent *event)
     QDialog::showEvent(event);
 
     // 居中于父窗口（无父窗口则居中于屏幕可用区域）
+    QWidget *host = parentWidget() ? parentWidget()->window() : nullptr;
     QRect ref;
-    if (parentWidget()) {
-        ref = parentWidget()->window()->frameGeometry();
+    if (host) {
+        ref = host->frameGeometry();
     } else {
         ref = QGuiApplication::primaryScreen()->availableGeometry();
     }
     move(ref.center() - rect().center());
+
+    // 景深：在父窗口上盖一层半透明黑色遮罩，弹窗关闭时销毁
+    if (host && !m_dimOverlay) {
+        m_dimOverlay = new QWidget(host);
+        m_dimOverlay->setObjectName(QStringLiteral("DialogDimOverlay"));
+        m_dimOverlay->setAttribute(Qt::WA_StyledBackground, true);
+        m_dimOverlay->setStyleSheet(
+            QStringLiteral("background: rgba(0, 0, 0, %1);")
+                .arg(GlobalConfig::kDialogDimAlpha));
+        m_dimOverlay->setGeometry(host->rect());
+        m_dimOverlay->raise();
+        m_dimOverlay->show();
+    }
+}
+
+void BaseDialog::hideEvent(QHideEvent *event)
+{
+    QDialog::hideEvent(event);
+    clearDimOverlay();
 }
 
 void BaseDialog::keyPressEvent(QKeyEvent *event)

@@ -1,3 +1,4 @@
+#include "globalconfig.h"
 #include "utils.h"
 #include "chartgridwidget.h"
 #include "ui_chartgridwidget.h"
@@ -195,6 +196,41 @@ void ChartGridWidget::clear()
 {
     m_rows.clear();
     drawEmpty();
+}
+
+void ChartGridWidget::setDarkBackground(bool dark)
+{
+    // 统计页黑底白字；报告导出/预览白底黑字（两套场景共用同一组件，需显式切换）
+    const QColor bg = dark ? QColor(0, 0, 0) : QColor(255, 255, 255);
+    const QColor fg = dark ? QColor(255, 255, 255) : QColor(0, 0, 0);
+    const QColor grid = dark ? GlobalConfig::rgb(GlobalConfig::kTableGrid)
+                             : QColor(220, 220, 220);
+
+    for (int dim = 0; dim < 3; ++dim) {
+        for (int src = 0; src < 3; ++src) {
+            QCustomPlot *plot = m_plots[dim][src];
+            plot->setBackground(QBrush(bg));
+            for (QCPAxis *axis : { plot->xAxis, plot->yAxis }) {
+                axis->setTickLabelColor(fg);
+                axis->setLabelColor(fg);
+                axis->setBasePen(QPen(fg));
+                axis->setTickPen(QPen(fg));
+                axis->setSubTickPen(QPen(fg));
+                axis->grid()->setPen(QPen(grid));
+                axis->grid()->setSubGridPen(QPen(grid, 1, Qt::DotLine));
+            }
+            plot->replot();
+        }
+    }
+
+    // 总览图由 grab() 截整个组件，容器与图标题标签也必须跟随底色切换
+    setProperty("darkBackground", dark);
+    style()->unpolish(this);
+    style()->polish(this);
+    for (QWidget *w : findChildren<QWidget *>()) {
+        style()->unpolish(w);
+        style()->polish(w);
+    }
 }
 
 void ChartGridWidget::drawCharts()

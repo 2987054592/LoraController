@@ -6,6 +6,7 @@ MonitorHistoryFilterBar::MonitorHistoryFilterBar(QWidget *parent)
     , ui(new Ui::MonitorHistoryFilterBar)
 {
     ui->setupUi(this);
+    setAttribute(Qt::WA_StyledBackground, true);
 
     // 数据类型：includeScan=false 时只有"全部/重点监测/控守"，调用方按需 setIncludeScan(true)
 

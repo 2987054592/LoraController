@@ -168,6 +168,6 @@ void AppManager::loadStyleSheet()
 {
     QFile qssFile(GlobalConfig::styleSheetPath());
     if (qssFile.open(QFile::ReadOnly | QFile::Text)) {
-        qApp->setStyleSheet(QString::fromUtf8(qssFile.readAll()));
+        qApp->setStyleSheet(GlobalConfig::themeStyleSheet(QString::fromUtf8(qssFile.readAll())));
     }
 }

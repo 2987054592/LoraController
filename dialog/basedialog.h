@@ -43,10 +43,14 @@ protected:
     virtual void onConfirm();
 
     void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
+    void clearDimOverlay();
+
     Ui::BaseDialog *ui = nullptr;
+    QWidget *m_dimOverlay = nullptr;   // 弹窗景深遮罩（覆盖父窗口，随弹窗关闭销毁）
 };
 
 #endif // BASEDIALOG_H

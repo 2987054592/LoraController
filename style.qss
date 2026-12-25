@@ -1,8 +1,124 @@
 /* 全局样式表
-   按钮统一视觉：内边距 + 居中 */
-QToolButton {
-    padding: 8px 20px;   /* 上下 8px，左右 20px 的内边距 */
+   颜色/圆角的数值全部定义在 common/globalconfig.h，加载时由
+   GlobalConfig::themeStyleSheet() 注入花括号占位符；此处只放样式规则。 */
+
+/* ========== 主色调（背景色） ========== */
+QWidget {
+    background: {{THEME_BG}};
+    color: {{WHITE}};
+}
+
+/* 标签默认透明，继承父控件底色（否则分页条/筛选条里会出现深蓝方块） */
+QLabel {
+    background: transparent;
+}
+
+/* ========== 输入类控件：黑底白字 ========== */
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox,
+QTextEdit, QPlainTextEdit, QDateEdit, QTimeEdit, QDateTimeEdit {
+    background: {{BLACK}};
+    color: {{WHITE}};
+    border: 1px solid {{BUTTON_BLUE}};
+    border-radius: 2px;
+    padding: 4px 8px;
+    selection-background-color: {{BUTTON_BLUE}};
+}
+
+QComboBox QAbstractItemView {
+    background: {{BLACK}};
+    color: {{WHITE}};
+    selection-background-color: {{BUTTON_BLUE}};
+}
+
+QComboBox::drop-down {
+    border: none;
+}
+
+/* ========== 按钮：蓝底白字，统一 4px 圆角 ========== */
+QPushButton, QToolButton {
+    background: {{BUTTON_BLUE}};
+    color: {{WHITE}};
+    border: none;
+    border-radius: {{BUTTON_RADIUS}};
+    padding: 8px 20px;
     text-align: center;
+}
+
+QPushButton:hover, QToolButton:hover {
+    background: {{BUTTON_HOVER}};
+}
+
+QPushButton:pressed, QToolButton:pressed {
+    background: {{THEME_BG}};
+}
+
+QPushButton:disabled, QToolButton:disabled {
+    background: {{BUTTON_GRAY}};
+    color: {{WHITE}};
+}
+
+/* 预设模板管理按钮：黑底白字 + 浅灰细边框 */
+QPushButton[text="预设模板管理"] {
+    background: {{BLACK}};
+    color: {{WHITE}};
+    border: 1px solid {{BORDER_LIGHT}};
+}
+
+/* 编辑按钮（表格操作列）：灰底白字 */
+QPushButton[text="编辑"] {
+    background: {{BUTTON_GRAY}};
+    color: {{WHITE}};
+}
+
+/* 删除 / 停止按钮：红底白字 */
+QPushButton[text="删除"],
+QPushButton[text="删除预设"],
+QToolButton[text="停止会话"],
+QToolButton#StopSessionButton {
+    background: {{BUTTON_RED}};
+    color: {{WHITE}};
+}
+
+/* 底部导航栏：未选中灰底白字，选中蓝底白字
+   注意 mainwindow.ui 中 objectName 是 navWidget（小写），用类名选择器更稳 */
+NavWidget,
+NavWidget QToolButton {
+    background: {{BUTTON_GRAY}};
+    color: {{WHITE}};
+}
+
+NavWidget QToolButton:checked {
+    background: {{BUTTON_BLUE}};
+    color: {{WHITE}};
+}
+
+/* 任务搜索页及其内部滚动区：黑底
+   注意 historypage.ui 中该控件 objectName 是 widget，必须用类名选择器 */
+TaskSearchPage,
+TaskSearchPage QScrollArea,
+TaskSearchPage QScrollArea > QWidget,
+TaskSearchPage #scrollAreaWidgetContents_2,
+TaskSearchPage QToolBar {
+    background: {{BLACK}};
+}
+
+/* 历史筛选条：各页面 objectName 是 filterBar，用类名选择器 */
+MonitorHistoryFilterBar,
+MonitorHistoryFilterBar QLabel {
+    background: {{BLACK}};
+}
+
+/* ========== 预设模板侧栏：scroll 整个区域黑底 ========== */
+#templatePanel,
+QScrollArea#scrollArea,
+QScrollArea#scrollArea > QWidget,
+#scrollAreaWidgetContents {
+    background: {{BLACK}};
+}
+
+/* "预设模板"标题放大 */
+#templatePanel QLabel#label {
+    font-size: 16pt;
 }
 
 /* ========== tab 页面表单放大 ========== */
@@ -12,6 +128,20 @@ QTabBar::tab {
     min-height: 28px;
     min-width: 180px;   /* 每个页签的最小宽度，保证 6 字标题（如"历史检测记录"）完整显示 */
     padding: 6px 28px;  /* 加宽左右内边距 */
+    margin-right: 8px;  /* 页签之间留空隙 */
+    background: {{BUTTON_GRAY}};
+    color: {{WHITE}};
+    border: none;
+    border-radius: {{BUTTON_RADIUS}};
+}
+
+QTabBar::tab:selected {
+    background: {{BUTTON_BLUE}};
+    color: {{WHITE}};
+}
+
+QTabWidget::pane {
+    border: 1px solid {{BUTTON_BLUE}};
 }
 
 /* tab 内容区里的常用表单控件统一放大字号 */
@@ -27,17 +157,61 @@ QTabWidget QRadioButton {
     font-size: 14pt;
 }
 
-/* tab 内容区里的输入框、下拉框给一点内边距，显得更饱满 */
-QTabWidget QLineEdit,
-QTabWidget QComboBox,
-QTabWidget QSpinBox,
-QTabWidget QDoubleSpinBox {
-    padding: 4px 8px;
-}
-
 /* 表单里的按钮同底部大按钮风格 */
 QTabWidget QPushButton {
     padding: 6px 18px;
+}
+
+/* 表格与表头跟随主色调，避免白底割裂 */
+QTableView {
+    background: {{THEME_BG}};
+    color: {{WHITE}};
+    gridline-color: {{TABLE_GRID}};
+    border: 1px solid {{BUTTON_BLUE}};
+}
+
+QHeaderView::section {
+    background: {{TABLE_HEADER_BG}};
+    color: {{WHITE}};
+    border: none;
+    border-bottom: 1px solid {{BUTTON_BLUE}};
+}
+
+/* 当前选中行（CTable 为 SelectRows），窗口失焦时也保持同一底色 */
+QTableView::item:selected,
+QTableView::item:selected:active,
+QTableView::item:selected:!active {
+    background: {{TABLE_SELECTED_BG}};
+    color: {{WHITE}};
+}
+
+/* 报告总览图容器与 9 个图标题：白底模式（总览图靠 grab() 截整个组件） */
+ChartGridWidget[darkBackground="false"],
+ChartGridWidget[darkBackground="false"] QLabel {
+    background: {{WHITE}};
+    color: {{BLACK}};
+}
+
+/* 报告预览：白底黑字（与导出的 .doc 保持一致）
+   注意 ReportPage 在 mainwindow.ui 中 objectName 是 page_2，不能用 #ReportPage */
+QTextEdit {
+    background: {{WHITE}};
+    color: {{BLACK}};
+}
+
+/* 表格底部翻页条：黑底，翻页按钮黑底灰框
+   注意各界面里该控件的 objectName 是 widget / widget_2 等，不能写 #pagehelper，
+   必须用类名选择器命中 pagehelper 类型 */
+pagehelper {
+    background: {{BLACK}};
+}
+
+pagehelper QToolButton {
+    background: {{BLACK}};
+    color: {{WHITE}};
+    border: 1px solid {{BUTTON_GRAY}};
+    border-radius: {{BUTTON_RADIUS}};
+    padding: 4px;
 }
 
 /* ========== 弹窗（无边框 QDialog） ========== */
@@ -55,16 +229,16 @@ QTabWidget QPushButton {
     font-size: 14pt;
 }
 
-/* 弹窗里的输入框给一点内边距，显得更饱满；显式补 border/background 让样式引擎
-   有完整绘制规则，避免默认框架在 Windows 下留下白色残边 */
+/* 弹窗里的输入框给一点内边距，并沿用黑底白字，避免默认框架在 Windows 下留下白色残边 */
 #BaseDialog QLineEdit,
 #BaseDialog QComboBox,
 #BaseDialog QSpinBox,
 #BaseDialog QDoubleSpinBox {
     padding: 4px 8px;
-    border: 1px solid #b6b6b6;
+    border: 1px solid {{BUTTON_BLUE}};
     border-radius: 2px;
-    background: #ffffff;
+    background: {{BLACK}};
+    color: {{WHITE}};
 }
 
 /* 弹窗标题 */
@@ -83,4 +257,5 @@ QTabWidget QPushButton {
 #BaseDialog QPushButton#confirmButton {
     padding: 0;
     font-size: 14pt;
+    border-radius: {{BUTTON_RADIUS}};
 }

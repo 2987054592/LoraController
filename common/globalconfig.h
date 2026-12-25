@@ -59,9 +59,52 @@ inline constexpr qreal kDialogRatioSmall   = 0.4;
 inline constexpr qreal kDialogRatioDefault = 0.8;
 inline constexpr qreal kDialogRatioLarge   = 0.9;
 inline constexpr qreal kDialogRatioFull    = 1.0;
+inline constexpr int   kDialogDimAlpha     = 150;   // 弹窗景深遮罩透明度（0~255）
 
 // ===== 调试开关（对应原 loradebug.h LORA_TASK_DEBUG）=====
 inline constexpr int kTaskDebug = 1;
+
+// ===== 主题颜色 RGB（style.qss 中的 {{XXX}} 占位符由此注入）=====
+// 颜色数值只在此处定义，qss 只写样式规则，改配色不需要动两张文件。
+struct Rgb {
+    int r, g, b;
+};
+inline constexpr Rgb kThemeBackground { 16, 30, 67 };   // 主色调（背景色）
+inline constexpr Rgb kColorBlack      { 0, 0, 0 };      // 输入框 / 模板滚动区 / 预设模板管理按钮
+inline constexpr Rgb kColorWhite      { 255, 255, 255 };// 文字
+inline constexpr Rgb kButtonBlue      { 32, 102, 214 }; // 按钮蓝底
+inline constexpr Rgb kButtonBlueHover { 48, 122, 232 }; // 按钮悬停
+inline constexpr Rgb kButtonGray      { 110, 110, 110 };// 灰底（导航 / tab / 编辑按钮）
+inline constexpr Rgb kButtonRed       { 200, 40, 40 };  // 红底（删除 / 停止按钮）
+inline constexpr Rgb kBorderLight     { 180, 180, 180 };// 浅灰边框（预设模板管理按钮）
+inline constexpr Rgb kTableHeaderBg   { 10, 21, 43 };   // 表头底色
+inline constexpr Rgb kTableGrid       { 30, 43, 78 };   // 表格数据行间线
+inline constexpr Rgb kTableSelectedBg { 80, 81, 89 };   // 表格当前选中行底色
+inline constexpr int  kButtonRadiusPx = 10;             // 所有按钮圆角
+
+inline QString rgb(const Rgb &c)
+{
+    return QStringLiteral("rgb(%1, %2, %3)").arg(c.r).arg(c.g).arg(c.b);
+}
+
+inline QString themeStyleSheet(const QString &qss)
+{
+    QString out = qss;
+    out.replace(QStringLiteral("{{THEME_BG}}"),      rgb(kThemeBackground));
+    out.replace(QStringLiteral("{{BLACK}}"),         rgb(kColorBlack));
+    out.replace(QStringLiteral("{{WHITE}}"),         rgb(kColorWhite));
+    out.replace(QStringLiteral("{{BUTTON_BLUE}}"),   rgb(kButtonBlue));
+    out.replace(QStringLiteral("{{BUTTON_HOVER}}"),  rgb(kButtonBlueHover));
+    out.replace(QStringLiteral("{{BUTTON_GRAY}}"),   rgb(kButtonGray));
+    out.replace(QStringLiteral("{{BUTTON_RED}}"),    rgb(kButtonRed));
+    out.replace(QStringLiteral("{{BORDER_LIGHT}}"),  rgb(kBorderLight));
+    out.replace(QStringLiteral("{{TABLE_HEADER_BG}}"), rgb(kTableHeaderBg));
+    out.replace(QStringLiteral("{{TABLE_GRID}}"),    rgb(kTableGrid));
+    out.replace(QStringLiteral("{{TABLE_SELECTED_BG}}"), rgb(kTableSelectedBg));
+    out.replace(QStringLiteral("{{BUTTON_RADIUS}}"),
+                QString::number(kButtonRadiusPx) + QStringLiteral("px"));
+    return out;
+}
 
 } // namespace GlobalConfig
 

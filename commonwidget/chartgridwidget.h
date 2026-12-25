@@ -30,6 +30,9 @@ public:
     void setData(const QList<MonitorHistoryRow> &rows);
     void clear();
 
+    // 图表底色：统计页用黑底，报告导出/预览用白底（同时同步轴与网格配色）
+    void setDarkBackground(bool dark);
+
     // 导出取图接口（ReportPage 预览/导出共用）：
     // exportGridPixmap      —— 整组件（3×3 九图 + 各图标题）合成为一张总览图
     // exportIndividualPlots —— 按 UI 排布顺序（[维度][数据源]）输出 9 张独立柱状图

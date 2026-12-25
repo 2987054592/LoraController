@@ -17,6 +17,9 @@ public:
     explicit NavWidget(QWidget *parent = nullptr);
     ~NavWidget() override;
 
+    // 设置当前页对应的导航按钮为选中态（蓝底），其余为未选中（灰底）
+    void setCurrentPage(int index);
+
 signals:
     void pageRequested(int index);   // 0=信号检测 1=历史数据 2=统计数据 3=任务报告
 

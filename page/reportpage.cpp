@@ -38,10 +38,13 @@ ReportPage::ReportPage(QWidget *parent)
 
     // 离屏图表层：不加入布局，仅用于把分布图渲染成像素图
     m_charts = new ChartGridWidget(this);
+    m_charts->setDarkBackground(false);   // 报告导出/预览的图统一白底黑字
     m_charts->hide();
 
     // 预览与导出共用一个文档源：QTextEdit 显示它，导出直接 toHtml()
     m_doc = new QTextDocument(this);
+    m_doc->setDefaultStyleSheet(QStringLiteral(
+        "body, h1, h2, h3, h4, p, td, th { color: #000000; background-color: #ffffff; }"));
     ui->textEdit->setDocument(m_doc);
 
     connect(ui->pushButton, &QPushButton::clicked,
@@ -95,7 +98,8 @@ QString ReportPage::escapeHtml(QString text)
 // 让各级标题/段落等文本块随继承居中；表格 width:100% 自动撑满，图片块自身已居中。
 QString ReportPage::wrapCentered(const QString &html)
 {
-    return QStringLiteral("<div style=\"text-align:center; line-height:1.4;\">")
+    return QStringLiteral("<div style=\"text-align:center; line-height:1.4; "
+                          "background-color:#ffffff; color:#000000; padding:12px;\">")
            + html
            + QStringLiteral("</div>");
 }
@@ -250,13 +254,14 @@ void ReportPage::renderFromData(const ReportDataSet &data)
                            "一、任务基本信息</h3>");
     html += QStringLiteral("<table border=\"1\" cellspacing=\"0\" cellpadding=\"14\" "
                            "style=\"width:100%; border-collapse:collapse; "
+                           "background-color:#ffffff; color:#000000; "
                            "border-color:#333; font-size:14pt;\">");
-    html += QStringLiteral("<tr style=\"background-color:#f2f2f2;\">"
+    html += QStringLiteral("<tr style=\"background-color:#ffffff;\">"
                            "<td width=\"25%\"><b>任务名称</b></td><td>")
             + escapeHtml(nameText)
             + QStringLiteral("</td><td width=\"25%\"><b>检测日期</b></td><td>")
             + escapeHtml(dateText) + QStringLiteral("</td></tr>");
-    html += QStringLiteral("<tr style=\"background-color:#f2f2f2;\">"
+    html += QStringLiteral("<tr style=\"background-color:#ffffff;\">"
                            "<td><b>监测频段</b></td><td>")
             + escapeHtml(band)
             + QStringLiteral("</td><td><b>检测类型</b></td><td>")
@@ -374,6 +379,10 @@ void ReportPage::exportDocument()
                  QStringLiteral("<html xmlns:o='urn:schemas-microsoft-com:office:office' "
                                 "xmlns:w='urn:schemas-microsoft-com:office:word' "
                                 "xmlns='http://www.w3.org/TR/REC-html40'"));
+    // 导出文档统一白底黑字，避免继承深色主题的白色文字导致看不清
+    html.replace(QStringLiteral("color:#ffffff"), QStringLiteral("color:#000000"));
+    html.replace(QStringLiteral("</head>"),
+                 QStringLiteral("<style>body{background-color:#ffffff;color:#000000;}</style></head>"));
 
     QFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

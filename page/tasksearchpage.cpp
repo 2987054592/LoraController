@@ -21,6 +21,10 @@ TaskSearchPage::TaskSearchPage(QWidget *parent)
     , ui(new Ui::TaskSearchPage)
 {
     ui->setupUi(this);
+    setAttribute(Qt::WA_StyledBackground, true);
+    // QScrollArea 的 viewport 与内容控件也要允许 QSS 绘制背景，否则会露出深蓝底色
+    ui->scrollArea->viewport()->setAttribute(Qt::WA_StyledBackground, true);
+    ui->scrollAreaWidgetContents_2->setAttribute(Qt::WA_StyledBackground, true);
 
     connect(ui->filterButton, &QPushButton::clicked, this, &TaskSearchPage::onFilterClicked);
     connect(ui->allButton, &QPushButton::clicked, this, [this]() {

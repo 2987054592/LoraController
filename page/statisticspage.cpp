@@ -9,6 +9,7 @@ StatisticsPage::StatisticsPage(QWidget *parent)
     , ui(new Ui::StatisticsPage)
 {
     ui->setupUi(this);
+    ui->plotArea->setDarkBackground(true);   // 统计页 9 张图黑底白字
     ui->splitter_2->setStretchFactor(0, 0);
     ui->splitter_2->setStretchFactor(1, 1);
     ui->splitter->setStretchFactor(0, 0);
