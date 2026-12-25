@@ -216,7 +216,8 @@ void TemplateManagerDialog::editTemplateAt(int row)
         return;
     }
 
-    TemplateEditDialog dlg(m_service, tpl->id, this);
+    // 在线表（设备层数据）与历史表（DB 数据）分属两个门面，一并传给编辑弹窗
+    TemplateEditDialog dlg(m_appService, m_service, tpl->id, this);
     if (dlg.exec() == QDialog::Accepted) {
         reload();
     }

@@ -37,7 +37,7 @@ private:
     void startThreads();
     void stopThreads();
 
-    // 阶段0（多线程拆分）：全部业务对象去除 QObject parent 链，改 std::unique_ptr 持有。
+    // 阶段零/一（多线程拆分）：全部业务对象去除 QObject parent 链，改 std::unique_ptr 持有。
     // 依赖关系决定成员声明顺序（析构按声明逆序→被依赖者最后析构）：
     // transport → tcpService/tcpManager → deviceManager → taskManager → dataManager →
     // dataService → appService → recordBridge → signalTracker → window
@@ -61,6 +61,10 @@ private:
     // 阶段一-T2（§24 落库单写者）：会话/命中落库专用线程。SessionRecordBridge 迁入，
     // 成为数据域库唯一写者（攒批 flush + 批量事务）；主线程 UI 查询靠 WAL 与写并行。
     std::unique_ptr<QThread> m_t2Thread;
+
+    // 阶段三（§25T1 网络收发线程）：TcpTransport/TcpService 迁入，socket 读/拆包/
+    // 解码全部在 T1-Net 事件循环执行，主线程不再碰 TCP。
+    std::unique_ptr<QThread> m_t1Thread;
 };
 
 #endif // APPMANAGER_H

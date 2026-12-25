@@ -4,6 +4,7 @@
 #include "basedialog.h"
 #include "tasktemplate.h"
 
+class AppService;
 class DataService;
 class QShowEvent;
 class TemplateGuardWidget;
@@ -25,8 +26,8 @@ class TemplateEditDialog : public BaseDialog
 {
     Q_OBJECT
 public:
-    explicit TemplateEditDialog(DataService *service, qint64 templateId,
-                                QWidget *parent = nullptr);
+    explicit TemplateEditDialog(AppService *appService, DataService *service,
+                                qint64 templateId, QWidget *parent = nullptr);
     ~TemplateEditDialog() override;
 
 protected:
@@ -55,6 +56,7 @@ private:
     void onDeleteClicked();
 
     Ui::TemplateEditContent *ui = nullptr;
+    AppService *m_appService = nullptr;   // 使用，不拥有（在线芯片异步门面）
     DataService *m_service = nullptr;
     qint64 m_templateId = 0;
     TemplateScanWidget *m_scanWidget = nullptr;

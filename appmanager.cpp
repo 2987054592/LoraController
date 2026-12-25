@@ -39,10 +39,8 @@ AppManager::AppManager(QObject *parent)
     m_appService = std::make_unique<AppService>(m_deviceManager.get(), m_tcpManager.get(),
                                                 m_taskManager.get(), m_dataService.get());
 
-    // 在线芯片来源注入：数据层不依赖设备层，在线全集由组合根供给（模板在线表展示用）
-    m_dataService->setOnlineChipSource([this]() {
-        return m_appService ? m_appService->allOnlineChips() : QList<ChipRef>();
-    });
+    // 在线芯片职责回归 AppService（设备层语义）：UI 在线表经 AppService::onlineChipsAsync
+    // 两层 queued 投递读取 T4 内 DeviceManager，不再经 DataService 中转。
 
     /* 落库接线：会话/命中的落库规则封装在 SessionRecordBridge（组合根只组装，不写业务）。
      * 会话管理类*/
@@ -94,16 +92,37 @@ void AppManager::startThreads()
     m_recordBridge->moveToThread(m_t2Thread.get());
     m_t2Thread->start();
     QMetaObject::invokeMethod(m_recordBridge.get(), "startFlushTimer", Qt::QueuedConnection);
+
+    // T1 网络收发线程（阶段三 §25）：TcpTransport/TcpService 迁入，socket 读/组帧/
+    // 拆包/解码只在 T1-Net 事件循环执行，主线程不碰任何 TCP 数据。
+    // 注意：本线程在 startServer（main 启动）之前建立，监听才能排队投递到 T1 执行。
+    m_t1Thread = std::make_unique<QThread>();
+    m_t1Thread->setObjectName(QStringLiteral("T1-Net"));
+
+    m_transport->moveToThread(m_t1Thread.get());
+    m_tcpService->moveToThread(m_t1Thread.get());
+    m_t1Thread->start();
 }
 
 void AppManager::stopThreads()
 {
-    // 先停 T4 再停 T2：T4 停后不再产生新命中投递；T2 同步兜底 flush 一次攒批
-    //（BlockingQueuedConnection 在 T2 上执行，清空 >120ms 内未到定时器的尾巴），再停循环。
+    // 先停 T4：实时业务链退出后不再产生新的帧投递 / 跨线程事件。
     if (m_t4Thread && m_t4Thread->isRunning()) {
         m_t4Thread->quit();
         m_t4Thread->wait();
     }
+
+    // 再停 T1 网络收发：BlockingQueued 保证 stopListen（关 server + 撤全部 socket）在
+    // T1 事件循环内完整执行完再退出——避免 socket 随 T1 线程销毁；随后 quit+wait。
+    if (m_t1Thread && m_t1Thread->isRunning()) {
+        QMetaObject::invokeMethod(m_transport.get(), &TcpTransport::stopListen,
+                                  Qt::BlockingQueuedConnection);
+        m_t1Thread->quit();
+        m_t1Thread->wait();
+    }
+
+    // 最后停 T2：T4/T1 的落库投递不再发生；T2 同步兜底 flush 一次攒批
+    //（BlockingQueuedConnection 在 T2 上执行，清空 >120ms 内未到定时器的尾巴），再停循环。
     if (m_t2Thread && m_t2Thread->isRunning()) {
         QMetaObject::invokeMethod(m_recordBridge.get(), "flushPending",
                                   Qt::BlockingQueuedConnection);
@@ -121,6 +140,25 @@ bool AppManager::start()
 
     // 业务链搬进 T4 后再开监听：接包/命中处理从此与 UI 事件循环隔离。
     startThreads();
+
+    // [临时测试] 芯片禁派验证：device=2 / chip=1 不参与监测类任务。
+    // 放在 startThreads() 之后调用：此刻 AppService 已在 T4，
+    // setChipTaskPolicies 的 queued 投递进 T4 队列、在 T4 执行访问 TaskManager。
+    // 预期：走调度器下发监测时 firstFreeChip 跳过该芯片，改派其它在线芯片；
+    //       若该芯片是唯一在线芯片，任务只排队、不抢占，芯片上的 TX 继续发。
+    // 验证完成后删除本段（或调用 clearChipTaskPolicies 恢复）。
+    if (m_appService) {
+        ChipTaskPolicy policy;
+        policy.deviceId = 2;
+        policy.chip = 1;
+        policy.forbiddenTaskTypes = {
+            static_cast<int>(TaskType::MonitorScan),
+            static_cast<int>(TaskType::Monitor),
+            static_cast<int>(TaskType::Guard),
+        };
+        m_appService->setChipTaskPolicies(QList<ChipTaskPolicy>{ policy });
+        qDebug() << "[TEST] 已禁止 device=2 chip=1 执行监测类任务";
+    }
 
     return m_tcpManager->startServer(23);
 }

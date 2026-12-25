@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QMetaObject>
 
 namespace {
 
@@ -39,6 +40,7 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
     , m_tcp(tcp)
     , m_tasks(tasks)
     , m_data(data)
+    , m_paramSource(data ? data->paramSource() : nullptr)
 {
     Q_ASSERT(m_devices);
     Q_ASSERT(m_tcp);
@@ -179,32 +181,59 @@ QList<ChipRef> AppService::allOnlineChips() const
     return out;
 }
 
-QList<DeviceSummary> AppService::devices() const
+void AppService::onlineChipsAsync(const std::function<void(const QList<ChipRef> &)> &done)
 {
-    QList<DeviceSummary> out;
-    if (!m_devices) {
-        return out;
-    }
+    // 异步门面：立即返回，真实读取投递到 T4（this 线程）执行，
+    // 结果再回投主线程（qApp）执行回调——UI 不等待、不感知线程。
+    // 与 devicesAsync/queryChStatusAsync/startTemplateByIdAsync 同一套两层
+    // queued 投递模式；数据读取方为 T4 内 DeviceManager（m_devices）。
+    QMetaObject::invokeMethod(this,
+        [this, done]() {
+            const QList<ChipRef> chips = allOnlineChips();
+            if (done) {
+                QMetaObject::invokeMethod(qApp,
+                    [done, chips]() { done(chips); },
+                    Qt::QueuedConnection);
+            }
+        },
+        Qt::QueuedConnection);
+}
 
-    const QList<LoraDevice *> list = m_devices->devices();
-    for (LoraDevice *dev : list) {
-        if (!dev) {
-            continue;
-        }
+void AppService::devicesAsync(const std::function<void(const QList<DeviceSummary> &devs)> &done)
+{
+    // 异步门面：立即返回，真实读取投递到 T4（this 线程）执行，
+    // 结果再回投主线程（qApp）执行回调——UI 不等待、不感知线程。
+    // 与 queryChStatusAsync/startTemplateByIdAsync 同一套两层 queued 投递模式。
+    QMetaObject::invokeMethod(this,
+        [this, done]() {
+            QList<DeviceSummary> out;
+            if (m_devices) {
+                const QList<LoraDevice *> list = m_devices->devices();
+                for (LoraDevice *dev : list) {
+                    if (!dev) {
+                        continue;
+                    }
 
-        DeviceSummary s;
-        s.id = dev->deviceId();
-        s.online = dev->isBound();
-        s.mcuId = dev->info().mcuId;
-        s.chipCount = static_cast<quint8>(dev->chipCount());
+                    DeviceSummary s;
+                    s.id = dev->deviceId();
+                    s.online = dev->isBound();
+                    s.mcuId = dev->info().mcuId;
+                    s.chipCount = static_cast<quint8>(dev->chipCount());
 
-        const loraDeviceInfo &info = dev->info();
-        const int len = qstrnlen(info.fwVersion, sizeof(info.fwVersion));
-        s.fwVersion = QString::fromLocal8Bit(info.fwVersion, len);
+                    const loraDeviceInfo &info = dev->info();
+                    const int len = qstrnlen(info.fwVersion, sizeof(info.fwVersion));
+                    s.fwVersion = QString::fromLocal8Bit(info.fwVersion, len);
 
-        out.append(s);
-    }
-    return out;
+                    out.append(s);
+                }
+            }
+            if (done) {
+                QMetaObject::invokeMethod(qApp,
+                    [done, out]() { done(out); },
+                    Qt::QueuedConnection);
+            }
+        },
+        Qt::QueuedConnection);
 }
 
 bool AppService::queryDeviceInfo(DeviceId id,
@@ -470,10 +499,13 @@ bool AppService::startTemplate(ITaskParamSource *src, qint64 templateId,
     }
 }
 
-qint64 AppService::startTemplateById(qint64 templateId, QString *error)
+qint64 AppService::startTemplateByIdCore(qint64 templateId,
+                                         const QList<ChipRef> &dbCandidates,
+                                         QString *error)
 {
-    // 一键启动整条链路（查库 + 建任务 + 下发）都在 GUI 线程同步跑，
-    // 这里按阶段打耗时，便于定位"点一下卡一下"的具体环节。
+    // 启动核心（候选已备好）：参数源装载 + 建任务 + 下发只在 T4 执行，
+    // 内部只碰 T4 亲和对象（m_tasks/m_devices）与线程安全的 m_paramSource，
+    // 不触碰主线程 DataService，构成 T4 可安全同步执行的完整业务链。
     QElapsedTimer stage;
     stage.start();
 
@@ -483,12 +515,12 @@ qint64 AppService::startTemplateById(qint64 templateId, QString *error)
         }
         return 0;
     };
-    if (!m_data) {
-        return fail(QStringLiteral("内部错误：数据门面为空"));
+    if (!m_paramSource) {
+        return fail(QStringLiteral("内部错误：参数源为空"));
     }
 
     // 候选来源：扫描模板取 db 条目登记的芯片；为空（重点/控守）用在线全集补齐。
-    QList<ChipRef> chips = m_data->candidateChips(templateId);
+    QList<ChipRef> chips = dbCandidates;
     if (chips.isEmpty()) {
         chips = allOnlineChips();
     }
@@ -500,7 +532,7 @@ qint64 AppService::startTemplateById(qint64 templateId, QString *error)
     LORA_DBG("[CHIPS] 启动模板=" << templateId
              << " 在线总芯片=" << loraChipsText(allOnlineChips())
              << " 本次候选=" << loraChipsText(chips));
-    const bool ok = startTemplate(m_data->paramSource(), templateId, chips, error);
+    const bool ok = startTemplate(m_paramSource, templateId, chips, error);
     const qint64 tStart = stage.elapsed();
     qDebug() << "[START-COST] tpl=" << templateId << "候选查询(ms)=" << tChips
              << "装载+建任务+下发(ms)=" << (tStart - tChips)
@@ -510,41 +542,85 @@ qint64 AppService::startTemplateById(qint64 templateId, QString *error)
 
 void AppService::startTemplateByIdAsync(qint64 templateId, SessionStartDone done)
 {
-    // 两层 queued 投递（跨线程铁律，UI 页面只做单层回调）：
-    //  ① 以 this 为上下文投到 T4——本对象亲和线程，业务链（查库+建任务+下发）在 T4 同步执行；
-    //  ② 结果以 qApp 为上下文回投主线程（qApp 恒在主线程）执行 done，UI 更新只落主线程。
+    // 三层 queued 投递（跨线程铁律，UI 页面只做单层回调）：
+    //  ① 以 this 为上下文投到 T4——本对象亲和线程，业务链从此处起；
+    //  ② 候选查询以 m_data（亲和主线程）为上下文投到主线程读 db；
+    //     结果以 this 为上下文回投 T4；
+    //  ③ T4 续接启动核心（装载+建任务+下发），完成结果以 qApp 为上下文
+    //     回投主线程（UI）执行 done。
     QMetaObject::invokeMethod(this,
         [this, templateId, done = std::move(done)]() {
-            QString error;
-            const qint64 tplId = startTemplateById(templateId, &error);
-            if (done) {
-                QMetaObject::invokeMethod(qApp,
-                    [done, tplId, error = std::move(error)]() {
-                        done(tplId, error);
-                    },
-                    Qt::QueuedConnection);
+            if (!m_data) {
+                if (done) {
+                    QMetaObject::invokeMethod(qApp,
+                        [done]() { done(0, QStringLiteral("内部错误：数据门面为空")); },
+                        Qt::QueuedConnection);
+                }
+                return;
             }
+            QMetaObject::invokeMethod(m_data,
+                [this, templateId, done = std::move(done)]() {
+                    const QList<ChipRef> chips = m_data->candidateChips(templateId);
+                    QMetaObject::invokeMethod(this,
+                        [this, templateId, chips = std::move(chips),
+                         done = std::move(done)]() {
+                            QString error;
+                            const qint64 tplId =
+                                startTemplateByIdCore(templateId, chips, &error);
+                            if (done) {
+                                QMetaObject::invokeMethod(qApp,
+                                    [done, tplId, error = std::move(error)]() {
+                                        done(tplId, error);
+                                    },
+                                    Qt::QueuedConnection);
+                            }
+                        },
+                        Qt::QueuedConnection);
+                },
+                Qt::QueuedConnection);
         },
         Qt::QueuedConnection);
 }
 
 void AppService::setChipTaskPolicies(const QList<ChipTaskPolicy> &policies)
 {
-    if (m_tasks) {
-        m_tasks->setChipTaskPolicies(policies);
-    }
+    // fire-and-forget 门面：静默投递到 T4 执行，UI 不等待、不取返回值。
+    QMetaObject::invokeMethod(this,
+        [this, policies]() {
+            if (m_tasks) {
+                m_tasks->setChipTaskPolicies(policies);
+            }
+        },
+        Qt::QueuedConnection);
 }
 
 void AppService::clearChipTaskPolicies()
 {
-    if (m_tasks) {
-        m_tasks->clearChipTaskPolicies();
-    }
+    QMetaObject::invokeMethod(this,
+        [this]() {
+            if (m_tasks) {
+                m_tasks->clearChipTaskPolicies();
+            }
+        },
+        Qt::QueuedConnection);
 }
 
-QList<ChipTaskPolicy> AppService::chipTaskPolicies() const
+void AppService::chipTaskPoliciesAsync(
+    const std::function<void(const QList<ChipTaskPolicy> &policies)> &done)
 {
-    return m_tasks ? m_tasks->chipTaskPolicies() : QList<ChipTaskPolicy>();
+    // 异步门面：T4 读策略 + 回投主线程回调（与 devicesAsync 同一模式）。
+    QMetaObject::invokeMethod(this,
+        [this, done]() {
+            const QList<ChipTaskPolicy> policies = m_tasks
+                ? m_tasks->chipTaskPolicies()
+                : QList<ChipTaskPolicy>();
+            if (done) {
+                QMetaObject::invokeMethod(qApp,
+                    [done, policies]() { done(policies); },
+                    Qt::QueuedConnection);
+            }
+        },
+        Qt::QueuedConnection);
 }
 
 void AppService::stopSessionAsync()

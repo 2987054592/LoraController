@@ -175,12 +175,6 @@ bool DataService::removeMonitorItem(qint64 id)
 
 // ---- 候选芯片 ----
 
-QList<ChipRef> DataService::onlineChips() const
-{
-    // 来源由组合根注入（AppService::allOnlineChips）；未注入时视为空。
-    return m_onlineChips ? m_onlineChips() : QList<ChipRef>();
-}
-
 QList<ChipRef> DataService::candidateChips(qint64 templateId) const
 {
     QList<ChipRef> out;

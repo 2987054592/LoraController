@@ -22,7 +22,7 @@ class TemplateManagerDialog : public BaseDialog
 {
     Q_OBJECT
 public:
-    // 启动走 AppService::startTemplateById（任务门面），数据 CRUD 走 DataService
+    // 启动走 AppService::startTemplateByIdAsync（任务门面），数据 CRUD 走 DataService
     explicit TemplateManagerDialog(AppService *appService, DataService *service,
                                    QWidget *parent = nullptr);
     ~TemplateManagerDialog() override;

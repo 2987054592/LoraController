@@ -108,10 +108,6 @@ public:
     bool setGuardItemEnabled(qint64 id, bool on);
     bool removeGuardItem(qint64 id);
 
-    // 在线芯片全集：当前在线设备的全部芯片（UI 在线表展示用，与模板无关）。
-    // 数据层不依赖设备层：来源由组合根注入（AppService::allOnlineChips）。
-    QList<ChipRef> onlineChips() const;
-
     // 候选芯片（纯 DB 读，不碰设备层）：扫描模板返回 template_scan_channel
     // （is_enable=1）登记的 (device_id, chip)（同芯片多行去重）；
     // 重点/控守条目不带芯片，返回空，由调用方（AppService）用在线全集补齐。
@@ -181,12 +177,6 @@ public:
     // 数据库是否可用（初始化失败时落库静默失败，UI 需要显式提示）
     bool isDbAvailable() const;
 
-    // 注入在线芯片来源（组合根装配时调用，替代原先对 AppService 的直接依赖）
-    void setOnlineChipSource(std::function<QList<ChipRef>()> source)
-    {
-        m_onlineChips = std::move(source);
-    }
-
     // 注入 T2 写者线程（组合根装配时调用）。三个写入口（recordSession /
     // finishSession / batchRecordHits）的具体实现内自行做线程收敛：调用方线程
     // == 写者线程时原地直跑；其他线程调用时 BlockingQueued 投递到写者线程同步
@@ -195,7 +185,6 @@ public:
 
 private:
     DataManager *m_dm = nullptr;            // 使用，不拥有
-    std::function<QList<ChipRef>()> m_onlineChips;   // 在线芯片来源（组合根注入，不拥有）
 
     TemplateService *m_templateService = nullptr;
     DbParamSource *m_dbSource = nullptr;    // 参数源唯一实现（读 db），随本对象回收

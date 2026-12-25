@@ -38,7 +38,9 @@ void DeviceService::sendFrameAsync(ConnectionId id, ap_lora_packet_type_t type,
                                    quint16 seq, const QByteArray &payload,
                                    std::function<void(bool)> done)
 {
-    // 接口即 QObject：以 m_sender 为上下文 queued 投递，帧在主线程组帧发出。
+    // 接口即 QObject：以 m_sender 为上下文 queued 投递。投递目标线程亲和由
+    // m_sender（TcpService，阶段三已迁入 T1-Net）决定：每次下发排队到 T1 事件循环，
+    // 组帧与 sendRaw 写 socket 都在 T1 执行，发送与收包/拆包同属 T1，天然串行。
     // sendFrame 是否真写进 TCP 要到投递执行时才确定，是异步事实：
     // 结果以 this（本对象所在线程）为上下文回投，准确地落回发送发起线程。
     // done 为空则完全等同原行为，失败由断开/ACK 超时清扫兜底。

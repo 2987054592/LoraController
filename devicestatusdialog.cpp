@@ -126,10 +126,31 @@ DeviceStatusDialog::~DeviceStatusDialog()
 
 void DeviceStatusDialog::buildGroups()
 {
-    const QList<DeviceSummary> devs = kUseMockData
-        ? mockDevices()
-        : (m_service ? m_service->devices() : QList<DeviceSummary>());
+    if (kUseMockData) {
+        // mock 分支无跨线程需求：直接同步填充。
+        populateDevices(mockDevices());
+        return;
+    }
 
+    // 设备列表来自 T4 的 DeviceManager，经异步门面回投主线程回调填充。
+    // 本对象可能先于回调销毁，用 QPointer 自守护。
+    QPointer<DeviceStatusDialog> self(this);
+    if (m_service) {
+        m_service->devicesAsync(
+            [self](const QList<DeviceSummary> &devs) {
+                if (self) {
+                    self->populateDevices(devs);
+                }
+            });
+    } else {
+        QLabel *empty = new QLabel(QStringLiteral("没有在线设备"), this);
+        empty->setObjectName(QStringLiteral("DeviceStatusEmpty"));
+        ui->groupsLayout->insertWidget(0, empty);
+    }
+}
+
+void DeviceStatusDialog::populateDevices(const QList<DeviceSummary> &devs)
+{
     if (devs.isEmpty()) {
         QLabel *empty = new QLabel(QStringLiteral("没有在线设备"), this);
         empty->setObjectName(QStringLiteral("DeviceStatusEmpty"));

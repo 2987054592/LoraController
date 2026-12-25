@@ -9,7 +9,7 @@
 
 // 模板详情里的"通道"表格模型（UI 层）：一行 = 一颗芯片。
 // 在线表与历史表共用本模型，区别只在灌进来的数据与"启用"列：
-//   在线表 → DataService::onlineChips()，只做在线情况展示，无启用列；
+//   在线表 → AppService::onlineChipsAsync()，只做在线情况展示，无启用列；
 //   历史表 → DataService::loadScanChannels()，带启用列，启用态取自库里的 is_enable。
 // 最终下发只认历史表（库里 is_enable=1 的行），在线表不参与落库。
 // 本模型只做呈现与勾选态维护，不查库、不持有业务状态。

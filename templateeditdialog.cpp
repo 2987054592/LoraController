@@ -1,6 +1,7 @@
 #include "templateeditdialog.h"
 #include "ui_templateeditdialog.h"
 
+#include "appservice.h"
 #include "dataservice.h"
 #include "templateguardwidget.h"
 #include "templatemonitorwidget.h"
@@ -30,10 +31,11 @@ const TypeEntry kTypeEntries[] = {
 
 } // namespace
 
-TemplateEditDialog::TemplateEditDialog(DataService *service, qint64 templateId,
-                                       QWidget *parent)
+TemplateEditDialog::TemplateEditDialog(AppService *appService, DataService *service,
+                                       qint64 templateId, QWidget *parent)
     : BaseDialog(parent)
     , ui(new Ui::TemplateEditContent)
+    , m_appService(appService)
     , m_service(service)
     , m_templateId(templateId)
 {
@@ -64,7 +66,8 @@ void TemplateEditDialog::initPages()
 {
     auto *scanLayout = new QVBoxLayout(ui->scanPage);
     scanLayout->setContentsMargins(0, 0, 0, 0);
-    m_scanWidget = new TemplateScanWidget(m_service, m_templateId, ui->scanPage);
+    m_scanWidget = new TemplateScanWidget(m_appService, m_service,
+                                          m_templateId, ui->scanPage);
     scanLayout->addWidget(m_scanWidget);
 
     auto *monitorLayout = new QVBoxLayout(ui->monitorPage);

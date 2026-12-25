@@ -1,6 +1,7 @@
 #include "templatescanwidget.h"
 #include "ui_templatescanwidget.h"
 
+#include "appservice.h"
 #include "centeredcheckdelegate.h"
 #include "ctable.h"
 #include "dataservice.h"
@@ -11,14 +12,16 @@
 #include <QCheckBox>
 #include <QHash>
 #include <QMessageBox>
+#include <QPointer>
 #include <QSpinBox>
 
 #include <optional>
 
-TemplateScanWidget::TemplateScanWidget(DataService *service, qint64 templateId,
-                                       QWidget *parent)
+TemplateScanWidget::TemplateScanWidget(AppService *appService, DataService *service,
+                                       qint64 templateId, QWidget *parent)
     : QWidget(parent)
     , ui(new Ui::TemplateScanWidget)
+    , m_appService(appService)
     , m_service(service)
     , m_templateId(templateId)
 {
@@ -141,12 +144,21 @@ void TemplateScanWidget::loadProfile()
     ui->spinBox_3->setEnabled(profile.isAutoGuard);
 }
 
-/* 当前在线表：不读库，直接取在线设备的全部芯片（一台 MCU 两颗芯片都在） */
+/* 当前在线表：不读库、不直碰设备层（跨线程），走 AppService 异步门面：
+ * 读取在设备层线程（T4）执行，结果回投主线程后再刷在线表。
+ * QPointer 守卫：弹窗先关闭时异步回调落地，本对象已被销毁则丢弃。 */
 void TemplateScanWidget::loadOnlineChips()
 {
-    const QList<ChipRef> chips =
-            m_service ? m_service->onlineChips() : QList<ChipRef>();
-    m_onlineModel->setChips(chips);
+    if (!m_appService) {
+        return;
+    }
+    QPointer<TemplateScanWidget> guard(this);
+    m_appService->onlineChipsAsync(
+        [guard](const QList<ChipRef> &chips) {
+            if (guard) {
+                guard->m_onlineModel->setChips(chips);
+            }
+        });
 }
 
 /* 历史数据表：查库里的通道条目。all=true 才能把禁用行也取回来，

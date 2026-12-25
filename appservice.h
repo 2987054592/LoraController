@@ -56,9 +56,15 @@ public:
                         QObject *parent = nullptr);
 
     int  deviceCount() const;
-    QList<DeviceSummary> devices() const;
+    // 全部在线设备的摘要（异步门面：T4 组装、结果回投主线程回调执行）。
+    // 设备状态由 DeviceManager 在 T4 更新，UI 不得同步直调本对象读取业务状态。
+    void devicesAsync(const std::function<void(const QList<DeviceSummary> &devs)> &done);
     // 全部在线设备的全部芯片（device_chip_item 候选过滤的"在线全集"来源）
+    // 仅限 T4 内联使用（启动模板/候选校验），UI 不得直接调用（跨线程）。
     QList<ChipRef> allOnlineChips() const;
+    // 全部在线设备的全部芯片（异步门面：T4 读取、结果回投主线程回调执行）。
+    // 模板在线表等 UI 用例入口；不再经 DataService 中转（设备层职责回归 AppService）。
+    void onlineChipsAsync(const std::function<void(const QList<ChipRef> &)> &done);
 
     bool queryDeviceInfo(DeviceId id,
                          std::function<void(bool ok, int errorCode,
@@ -105,11 +111,6 @@ public:
     bool startTemplate(ITaskParamSource *src, qint64 templateId,
                        const QList<ChipRef> &candidates, QString *error = nullptr);
 
-    // 模板启动统一入口（自 DataService 迁入，数据层不再反向依赖任务门面）：
-    // 候选 = db 扫描条目登记的芯片；为空（重点/控守）用在线全集补齐。
-    // 返回模板 id（>0 成功；0 失败，失败原因经 error 透出）。
-    qint64 startTemplateById(qint64 templateId, QString *error = nullptr);
-
     // 异步门面（阶段一，T4 实时业务链已搬出主线程）：
     // 调用立即返回；业务链（查库+建任务+下发）投递到 T4 执行，
     // 完成结果经 done 回调回投主线程。UI 页面只做单层回调，不感知线程。
@@ -117,9 +118,12 @@ public:
 
     // 芯片禁止任务策略：整体设置一批，UI 传入
     // {设备id, 芯片id, 该芯片禁止做的任务类型列表}。
+    // fire-and-forget 异步门面：投递 T4 执行，不等待、不取回。
     void setChipTaskPolicies(const QList<ChipTaskPolicy> &policies);
     void clearChipTaskPolicies();
-    QList<ChipTaskPolicy> chipTaskPolicies() const;
+    // 异步读当前策略：回投主线程回调执行（同 devicesAsync 模式）。
+    void chipTaskPoliciesAsync(
+        const std::function<void(const QList<ChipTaskPolicy> &policies)> &done);
     // 异步停止会话：立即返回，停止逻辑投递到 T4 执行（TaskManager::stopSession）。
     void stopSessionAsync();
     // 当前会话模板 id 快照：T4 在 sessionChanged 时刻刷新原子快照，
@@ -157,10 +161,21 @@ signals:
     void listenError(const QString &errorString);
 
 private:
+    // 启动核心（候选已备好）：参数源装载 + 建任务 + 下发 + 在线校验，同步执行。
+    // 两个门面共用——同步门面在主线程读候选后直调；异步门面由主线程读候选、
+    // 结果回投 T4 后直调。核心内部只碰 T4 亲和对象（m_tasks/m_devices）与
+    // 线程安全的 m_paramSource，绝不触碰主线程 DataService，可在 T4 安全执行。
+    qint64 startTemplateByIdCore(qint64 templateId, const QList<ChipRef> &dbCandidates,
+                                 QString *error);
+
     DeviceManager *m_devices = nullptr;   // 使用，不拥有
     TcpManager *m_tcp = nullptr;          // 使用，不拥有
     TaskManager *m_tasks = nullptr;       // 使用，不拥有
     DataService *m_data = nullptr;        // 使用，不拥有（模板启动：候选/参数源）
+    // 参数源指针：DataService::paramSource() 构造期缓存一次（组合根装配在
+    // 主线程完成，门面 getter 不必每次启动都在 T4 直调主线程对象）。对象自身
+    // 线程安全（无状态，仅依赖入参 + TemplateService），可放心在 T4 使用。
+    ITaskParamSource *m_paramSource = nullptr;
     // 当前会话模板 id 原子快照：sessionChanged 转发时在 T4 上刷新，主线程直接读。
     std::atomic<qint64> m_currentTemplateId{-1};
 };

@@ -29,7 +29,7 @@ inline RxTaskRequest applyHit(RxTaskRequest base, const HitSummary &hit) {
 
 // 任务参数源：全部任务参数的唯一读取口。**唯一实现是 DbParamSource（从 db 读）**——
 // 数据流为"UI 录入 → DB → 启动/升级时从 DB 读"，不存在 UI 侧参数（UiParamSource 已删除）。
-// 调用方（AppService::startTemplateById / SignalTaskTracker）只依赖本接口。
+// 调用方（AppService::startTemplateByIdAsync 内部 / SignalTaskTracker）只依赖本接口。
 //
 // 所有方法带 templateId（实现类无状态，会话上下文由调用方传入）。
 //
@@ -48,7 +48,7 @@ inline RxTaskRequest applyHit(RxTaskRequest base, const HitSummary &hit) {
 //       基底只补命中帧缺失的模板级字段（sync_word），避免"取到无关条目的同步字/长度"。
 //
 // 分工边界：
-//  - 开局方法：AppService::startTemplateById → AppService::startTemplate(src, templateId, candidates) 调用；
+//  - 开局方法：AppService::startTemplateByIdAsync → AppService::startTemplate(src, templateId, candidates) 调用；
 //  - 升级基底方法：SignalTaskTracker 判定升级后调用——实现类只提供来源数据，
 //    不做组装（命中覆盖/候选继承/Launch 构造由调用方统一做）；升级产出恒为单个任务。
 //  - 落库（写方向）不在本接口，走信号 + ITaskRecorder（另列）。

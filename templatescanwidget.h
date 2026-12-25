@@ -5,6 +5,7 @@
 
 #include "commonoperation.h"
 
+class AppService;
 class CTable;
 class DataService;
 class QModelIndex;
@@ -27,8 +28,9 @@ class TemplateScanWidget : public QWidget
 {
     Q_OBJECT
 public:
-    explicit TemplateScanWidget(DataService *service, qint64 templateId,
-                                QWidget *parent = nullptr);
+    // 在线表走 AppService 异步门面（设备层职责），历史表/策略走 DataService（纯 DB）。
+    explicit TemplateScanWidget(AppService *appService, DataService *service,
+                                qint64 templateId, QWidget *parent = nullptr);
     ~TemplateScanWidget() override;
 
     // 模板切换后重挂模板 id（删除模板时 id 会变成 -1）
@@ -55,6 +57,7 @@ private:
     void onHistoryRowActivated(const QModelIndex &index);
 
     Ui::TemplateScanWidget *ui = nullptr;
+    AppService *m_appService = nullptr;   // 使用，不拥有（在线芯片异步门面）
     DataService *m_service = nullptr;
     qint64 m_templateId = 0;
     templatechannelmodel *m_onlineModel = nullptr;

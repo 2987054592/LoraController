@@ -25,8 +25,20 @@ bool TcpTransport::startListen(quint16 port)
 
 void TcpTransport::stopListen()
 {
-    closeAllClients();
     m_server->close();
+
+    // 退场/停服路径（阶段三 §25）：同步拆除全部连接，不依赖异步 disconnected →
+    // deleteLater 链——那条链需要事件循环继续运转，而 stopListen 常在退场时以
+    // BlockingQueued 投递调用，随后 T1 事件循环即退出，异步链可能来不及执行，
+    // 残留 socket（T1 线程亲和）会在主线程随 TcpTransport 析构 → 跨线程销毁告警。
+    // 这里直接在本线程（T1）内摘线并就地销毁，保证 socket 在亲和线程内析构。
+    const QList<QTcpSocket *> sockets = m_clients.values();
+    m_clients.clear();
+    for (QTcpSocket *socket : sockets) {
+        socket->disconnect(this);   // 先摘掉 readyRead/disconnected 连接，防 re-enter
+        socket->abort();            // 立即断开并重置；不再等待 flush
+        delete socket;              // 本线程销毁，线程亲和一致
+    }
 }
 
 bool TcpTransport::isListening() const

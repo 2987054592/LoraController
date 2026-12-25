@@ -24,6 +24,7 @@ public:
 
 private:
     void buildGroups();
+    void populateDevices(const QList<DeviceSummary> &devs);
     void fillChips(DeviceId id, const QList<ChipStatusSummary> &chips);
     void showError(DeviceId id, const QString &text);
     static QString chipText(const ChipStatusSummary &s);

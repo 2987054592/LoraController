@@ -289,6 +289,9 @@ private slots:
     {
         Q_UNUSED(sessionId);
         clearAll();                       // 开场清账 + 停止会话清空计数/去重表（P2.10 §5.4）
+        // 代际递增（无论启停）：作废在途的异步策略装载——
+        // 回投校验 gen 不一致即丢弃（防旧会话慢读结果装填/覆盖新状态）。
+        ++m_policyGen;
         if (active) {
             loadPolicy();
         }
@@ -374,6 +377,9 @@ private:
     DataService *m_data = nullptr;     // 使用，不拥有：阈值 profile + syncWord
 
     UpgradePolicy m_policy;
+    // 策略装载代际：onSessionChanged 每次加一（启停都加），异步装载回投时
+    // 校验 gen 一致性，不一致即丢弃（防旧会话慢读结果覆盖新会话，跨线程铁律配套）。
+    quint64 m_policyGen = 0;
     QHash<quint64, SignalEntry> m_signals;                         // 第一阈值去重 (freq,sf)
     QHash<quint64, SlidingWindowCounter> m_scanWindows;            // 第一阈值窗口（同键）
     QHash<MonitorParamKey, SlidingWindowCounter> m_confirmWindows; // 第二阈值窗口（测点粗键）
@@ -636,30 +642,72 @@ private:
         if (tplId <= 0) {
             return;
         }
+        // 本次装载代际快照：onSessionChanged 已 ++m_policyGen，此处取器快照作为
+        // 装载凭证；回投时 gen 不一致（期间又发生会话切换）即丢弃过期结果。
+        const quint64 gen = m_policyGen;
+        const TemplateType sessionType = m_apps->currentTemplateType();
         m_policy.templateId = tplId;
-        m_policy.sessionType = m_apps->currentTemplateType();
-        TemplateInfo info;
-        if (m_data->loadTemplate(tplId, info)) {
-            m_policy.syncWord = info.syncWord;
-        }
-        if (m_policy.sessionType == TemplateType::Scan) {
-            const TemplateScanProfile prof = m_data->loadScanProfile(tplId);
-            m_policy.autoDetect = prof.isAutoDetect;
-            m_policy.adTimeMin = prof.adTimeMin;
-            m_policy.adCount = prof.adCount;
-            m_policy.autoGuard = prof.isAutoGuard;
-            m_policy.acTimeMin = prof.acTimeMin;
-            m_policy.acDetectCount = prof.acDetectCount;
-            m_policy.acCount = prof.acCount;
-        } else if (m_policy.sessionType == TemplateType::Primary) {
-            const TemplateMonitorProfile prof = m_data->loadMonitorProfile(tplId);
-            m_policy.autoGuard = prof.isAutoGuard;
-            m_policy.acTimeMin = prof.acTimeMin;
-            m_policy.acDetectCount = prof.acDetectCount;
-            m_policy.acCount = prof.acCount;
-        }
-        m_policy.valid = (m_policy.sessionType == TemplateType::Scan
-                          || m_policy.sessionType == TemplateType::Primary);
+        m_policy.sessionType = sessionType;
+
+        LORA_DBG("[UPGRADE] 策略装载(异步) tpl=" << tplId
+                 << " type=" << static_cast<int>(sessionType) << " gen=" << gen);
+
+        // 三层 queued 投递（与 AppService::startTemplateByIdAsync 同款，跨线程铁律）：
+        //  ① 以 m_data（亲和主线程）为上下文投到主线程读模板/profile；
+        //  ② 结果以 this（T4）为上下文回投本类续装 m_policy；
+        //  ③ 装配后 m_policy.valid 置位，后续 onHitReceived 以 valid 门控即可用。
+        // 核心线程安全边界：读取完全收敛到主线程 DataService 内执行，T4 只接收
+        // 已拷出的标量/结构快照，绝不跨线程直调主线程对象。
+        QMetaObject::invokeMethod(m_data,
+            [this, tplId, sessionType, gen]() {
+                // 只读需要的那一侧 profile，避免无谓双读：
+                // Scan 会话才有一阈值(autoDetect/adTimeMin/adCount)+二阈值(autoGuard)；
+                // Primary 会话只有二阈值（重点→控守）。syncWord 恒读。
+                TemplateScanProfile scanProf;
+                TemplateMonitorProfile monProf;
+                const bool haveScan = (sessionType == TemplateType::Scan);
+                if (haveScan) {
+                    scanProf = m_data->loadScanProfile(tplId);
+                } else if (sessionType == TemplateType::Primary) {
+                    monProf = m_data->loadMonitorProfile(tplId);
+                }
+                TemplateInfo info;
+                const bool haveTpl = m_data->loadTemplate(tplId, info);
+                QMetaObject::invokeMethod(this,
+                    [this, gen, haveTpl, syncWord = info.syncWord,
+                     haveScan, scanProf, monProf]() {
+                        // 代际校验：装载期间会话已切换/停止，丢弃过期结果
+                        if (gen != m_policyGen) {
+                            LORA_DBG("[UPGRADE] 策略装载作废：会话已切换 gen="
+                                     << gen << " cur=" << m_policyGen);
+                            return;
+                        }
+                        if (haveTpl) {
+                            m_policy.syncWord = syncWord;
+                        }
+                        if (haveScan) {
+                            m_policy.autoDetect = scanProf.isAutoDetect;
+                            m_policy.adTimeMin = scanProf.adTimeMin;
+                            m_policy.adCount = scanProf.adCount;
+                            m_policy.autoGuard = scanProf.isAutoGuard;
+                            m_policy.acTimeMin = scanProf.acTimeMin;
+                            m_policy.acDetectCount = scanProf.acDetectCount;
+                            m_policy.acCount = scanProf.acCount;
+                        } else if (m_policy.sessionType == TemplateType::Primary) {
+                            m_policy.autoGuard = monProf.isAutoGuard;
+                            m_policy.acTimeMin = monProf.acTimeMin;
+                            m_policy.acDetectCount = monProf.acDetectCount;
+                            m_policy.acCount = monProf.acCount;
+                        }
+                        m_policy.valid = (m_policy.sessionType == TemplateType::Scan
+                                          || m_policy.sessionType == TemplateType::Primary);
+                        LORA_DBG("[UPGRADE] 策略装载完成 autoDetect="
+                                 << m_policy.autoDetect << " autoGuard=" << m_policy.autoGuard
+                                 << " valid=" << m_policy.valid);
+                    },
+                    Qt::QueuedConnection);
+            },
+            Qt::QueuedConnection);
     }
 
     void clearAll()
