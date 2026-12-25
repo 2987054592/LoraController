@@ -102,6 +102,7 @@ QString ReportPage::wrapCentered(const QString &html)
 void ReportPage::rebuildReport()
 {
     if (!m_service || m_taskIds.isEmpty()) {
+        ++m_queryGen;                   // 空态也推一代，让在途旧结果作废
         m_doc->clear();
         m_doc->setHtml(QStringLiteral(
             "<div style=\"text-align:center;\">"
@@ -115,12 +116,45 @@ void ReportPage::rebuildReport()
 
 void ReportPage::renderDocument(const QList<qint64> &taskIds)
 {
-    // 1) 数据：三张主表（扫描/重点监测/控守）全量命中行
+    // 阶段二：数据准备（主表全量 + 任务记录）放专用线程池异步加载；
+    // 数据就绪回主线程再渲染（取图/拼 HTML 恒在主线程）。代际令牌防快速勾选旧结果覆盖。
     MonitorHistoryFilter filter;
     filter.includeScan = true;      // 报告三种数据源都要：0=扫描 1=重点监测 2=控守
-    const QList<MonitorHistoryRow> rows =
-        m_service->monitorHistoryPage(taskIds, filter, 0, 1000000);
-    const QList<TaskRecordInfo> tasks = m_service->taskRecordsByIds(taskIds);
+
+    const quint64 token = ++m_queryGen;
+    QPointer<ReportPage> guard(this);
+    m_service->queryReportDataAsync(
+        taskIds, filter,
+        [guard](const ReportDataSet &data, quint64 doneToken) {
+            if (!guard) {
+                return;
+            }
+            guard->onReportDataReady(data, doneToken);
+        },
+        token);
+}
+
+void ReportPage::onReportDataReady(const ReportDataSet &data, quint64 token)
+{
+    if (!m_service || token != m_queryGen) {
+        return;                     // 过期结果：页面已发起新一轮渲染，直接丢弃
+    }
+    renderFromData(data);
+    if (m_pendingExport) {
+        m_pendingExport = false;    // 导出只在数据就绪后弹框，保证预览与导出一致
+        exportDocument();
+    }
+}
+
+void ReportPage::renderFromData(const ReportDataSet &data)
+{
+    const QList<MonitorHistoryRow> &rows = data.rows;
+    const QList<TaskRecordInfo> &tasks = data.tasks;
+
+    m_lastTemplateName.clear();          // 导出文件名来源：数据域查询结果里现成取，不再反查库
+    if (!tasks.isEmpty()) {
+        m_lastTemplateName = tasks.first().templateName;
+    }
 
     // 2) 统计口径（与样板 doc 一致）
     int primaryCnt = 0;      // 重点监测（dataType=1）
@@ -289,14 +323,23 @@ void ReportPage::onExportClicked()
                                false, this);
         return;
     }
-    // 先按当前勾选重建文档，保证导出与预览一致
-    renderDocument(m_taskIds);
-
-    QString name = QStringLiteral("—");
-    const QList<TaskRecordInfo> tasks = m_service->taskRecordsByIds(m_taskIds);
-    if (!tasks.isEmpty()) {
-        name = tasks.first().templateName;
+    // 置待导出标记并触发渲染：文档生成是异步的（专用线程池取数据），
+    // 数据就绪回主线程后（onReportDataReady）才续做导出，保证预览与导出一致。
+    if (!m_pendingExport) {
+        m_pendingExport = true;
+        renderDocument(m_taskIds);
     }
+}
+
+void ReportPage::exportDocument()
+{
+    if (!m_service || m_taskIds.isEmpty()) {
+        m_pendingExport = false;
+        return;
+    }
+
+    // 文件名取第一个任务的名称：渲染时已异步取回 tasks，这里直接用缓存，不再二次反查库
+    QString name = m_lastTemplateName;
     name.remove(QRegularExpression(QStringLiteral(R"([\\/:*?"<>|])")));
     const QString defaultName =
         QStringLiteral("任务报告-%1-%2.doc")

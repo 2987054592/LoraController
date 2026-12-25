@@ -225,7 +225,8 @@ void TemplateMonitorHistoryWidget::onOperationClicked(int row, const commonopera
     }
 }
 
-/* 详情：主表一行对应若干次上报，明细从子表现查（captured_at 升序逐次展开）。
+/* 详情：主表一行对应若干次上报，明细从子表异步查（loraData.db 数据域进专用池），
+ * 就绪后回主线程弹窗；代际令牌保证连点时只弹最后那次。
  * 每次都区分 kind（RX 确认 / CAD 疑似），并展示该次自己的采集数据。 */
 void TemplateMonitorHistoryWidget::showDetail(int row)
 {
@@ -234,10 +235,19 @@ void TemplateMonitorHistoryWidget::showDetail(int row)
         return;
     }
 
-    const QList<HitDetailRow> details =
-            m_service->monitorHistoryDetails(record->id, record->dataType);
-    TemplateMonitorHistoryDetailDialog dialog(*record, details, this);
-    dialog.exec();
+    const quint64 token = ++m_detailGen;
+    QPointer<TemplateMonitorHistoryWidget> guard(this);
+    const monitorHistoryRow snapshot = *record;   // 回调可能在本页重建后触发，先拷贝行
+    m_service->queryHistoryDetailsAsync(
+        record->id, record->dataType,
+        [guard, snapshot](const QList<HitDetailRow> &details, quint64 doneToken) {
+            if (!guard || doneToken != guard->m_detailGen) {
+                return;
+            }
+            TemplateMonitorHistoryDetailDialog dialog(snapshot, details, guard);
+            dialog.exec();
+        },
+        token);
 }
 
 /* 把该行命中记录追加成一条重点监测条目（template_monitor）：
@@ -370,6 +380,7 @@ void TemplateMonitorHistoryWidget::loadPage()
     // 没勾选任务就不给数据：tableview 只展示左侧所选任务的主表行，
     // 不做"没选就查全部/整个模板"的兜底
     if (!m_service || m_templateId <= 0 || m_taskIds.isEmpty()) {
+        ++m_queryGen;                   // 空态也推一代，让在途旧查询结果作废
         m_model->clearRows();
         m_totalCount = 0;
         ui->widget_2->setPageRange(1, 1);
@@ -386,17 +397,35 @@ void TemplateMonitorHistoryWidget::loadPage()
     }
     m_items = m_service->loadMonitorItems(m_templateId, true);
 
-    // 按选中的任务集合查主表（三张主表 UNION ALL，一行 = 同频同带宽同 SF 的信号）
-    m_totalCount = m_service->monitorHistoryCount(m_taskIds, m_filter);
+    // 按选中的任务集合查主表（三张主表 UNION ALL，一行 = 同频同带宽同 SF 的信号）。
+    // 阶段二：COUNT + 当页数据放专用线程池，回调填充；代际令牌防快速翻页旧结果覆盖
+    const quint64 token = ++m_queryGen;
+    QPointer<TemplateMonitorHistoryWidget> guard(this);
+    m_service->queryHistoryPageAsync(
+        m_taskIds, m_filter, (m_page - 1) * m_pageSize, m_pageSize,
+        [guard](const HistoryPageResult &result, quint64 doneToken) {
+            if (!guard) {
+                return;
+            }
+            guard->onHistoryPageReady(result, doneToken);
+        },
+        token);
+}
+
+/* 异步查询回调：只接受当前代际的结果，过期直接丢弃（防快速翻页旧页覆盖新页） */
+void TemplateMonitorHistoryWidget::onHistoryPageReady(const HistoryPageResult &result, quint64 token)
+{
+    if (!m_service || token != m_queryGen) {
+        return;
+    }
+
+    m_totalCount = result.count;
     m_page = qBound(1, m_page, pageCount());
 
     QList<monitorHistoryRow> rows;
     if (m_totalCount > 0) {
-        const QList<MonitorHistoryRow> dbRows =
-                m_service->monitorHistoryPage(m_taskIds, m_filter,
-                                              (m_page - 1) * m_pageSize, m_pageSize);
-        rows.reserve(dbRows.size());
-        for (const MonitorHistoryRow &row : dbRows) {
+        rows.reserve(result.rows.size());
+        for (const MonitorHistoryRow &row : result.rows) {
             rows.append(toViewRow(row));
         }
     }

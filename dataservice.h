@@ -6,6 +6,7 @@
 #include <QByteArray>
 #include <QMetaObject>
 #include <QThread>
+#include <QThreadPool>
 #include <functional>
 
 #include "templateservice.h"
@@ -37,6 +38,19 @@ struct PendingHit {
     qint64 capturedAtMs = 0;
 };
 
+// 阶段二（大查询改线程池）的组合查询结果：COUNT + 当页数据一次返回。
+// 历史两页（全局/模板)共用；统计/报告页 limit 传大值即返回全量（count 亦有）。
+struct HistoryPageResult {
+    int count = 0;
+    QList<MonitorHistoryRow> rows;
+};
+
+// 报告页专用：主表全量命中行 + 任务记录，一次异步加载齐。
+struct ReportDataSet {
+    QList<MonitorHistoryRow> rows;
+    QList<TaskRecordInfo> tasks;
+};
+
 // 数据层业务门面（根层次）：外界只面对这一个数据 service。
 // 内部持有并编排 TemplateService / 各记录 Service，UI 不碰子 service。
 // 不跨表查询：模板域与数据域各自查询；表间关联由本门面在内存里按 id 串起来（先查 A 拿 id，再让 B 用它）。
@@ -45,6 +59,8 @@ class DataService : public QObject
     Q_OBJECT
 public:
     explicit DataService(DataManager *dm, QObject *parent = nullptr);
+    // 阶段二：专用查询线程池随对象回收；先 waitForDone 再释放，杜绝退场竞态
+    ~DataService() override;
 
     // ---- 模板用例 ----
     bool saveTemplate(TemplateInfo &info);                  // 新建/编辑身份
@@ -134,6 +150,29 @@ public:
     QList<MonitorHistoryRow> monitorHistoryPage(const QList<qint64> &taskIds,
                                                 const MonitorHistoryFilter &filter,
                                                 int offset, int limit) const;
+    // 阶段二（大查询改线程池）：两个组合型异步门面。数据准备放专用线程池执行，
+    // 完成后 done 在主线程（UI）回调执行。token 为页面侧代际令牌：回调里
+    // token != 页面当前代数时丢弃（防快速翻页旧结果覆盖新页）。offset/limit
+    // 对统计/报告页传 0/大值即全量。
+    void queryHistoryPageAsync(const QList<qint64> &taskIds,
+                               const MonitorHistoryFilter &filter,
+                               int offset, int limit,
+                               std::function<void(const HistoryPageResult &, quint64)> done,
+                               quint64 token);
+    void queryReportDataAsync(const QList<qint64> &taskIds,
+                              const MonitorHistoryFilter &filter,
+                              std::function<void(const ReportDataSet &, quint64)> done,
+                              quint64 token);
+    // 阶段二补充：任务搜索页按启动时间筛 task_record（loraData.db 数据域）。
+    // 同样进专用线程池；done 在数据就绪后主线程回调，token 代际校验丢弃过期结果。
+    void queryTaskRecordsAsync(qint64 fromMs, qint64 toMs, qint64 templateId,
+                               std::function<void(const QList<TaskRecordInfo> &, quint64)> done,
+                               quint64 token);
+    // 阶段二补充：详情弹窗按主表行查全部明细（某条信号的逐次上报，loraData.db 数据域）。
+    // 同样进专用线程池；done 在数据就绪后主线程回调，token 代际校验丢弃过期结果。
+    void queryHistoryDetailsAsync(qint64 mainId, int dataType,
+                                  std::function<void(const QList<HitDetailRow> &, quint64)> done,
+                                  quint64 token);
     // 某条主表行对应的明细（captured_at 升序逐次展开；dataType 决定查哪张明细表）
     QList<HitDetailRow> monitorHistoryDetails(qint64 mainId, int dataType) const;
     // 删除一条信号：主表行 + 其全部明细（dataType 决定删哪对表）
@@ -167,6 +206,10 @@ private:
     TxDataService *m_txDataService = nullptr;
 
     QThread *m_writerThread = nullptr;      // T2 写者线程（组合根注入，不拥有）
+
+    // 阶段二：查询专用线程池（本项目自持，2 线程）——连接数可控（每线程惰性建
+    // 自己那条 SQLite 连接）、退出可在析构里 waitForDone。不蹭全局线程池。
+    QThreadPool *m_queryPool = nullptr;
 
     // 三个 T2 专属写入口的实现本体：只做实际 SQL 工作，线程亲和路由由同名公开门面负责。
     qint64 recordSessionImpl(qint64 templateId, const QString &name,

@@ -4,6 +4,7 @@
 #include "templateservice.h"
 
 #include <QDateTime>
+#include <QDebug>
 #include <QTimer>
 
 SessionRecordBridge::SessionRecordBridge(AppService *apps, DataService *data,

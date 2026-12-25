@@ -52,14 +52,31 @@ void StatisticsPage::onTasksChecked(const QList<qint64> &taskIds)
 void StatisticsPage::refreshCharts()
 {
     if (!m_service || m_taskIds.isEmpty()) {
+        ++m_queryGen;                   // 空态也推一代，让在途旧查询结果作废
         ui->plotArea->clear();
         return;
     }
 
     MonitorHistoryFilter filter = ui->filterBar->filter();
     filter.includeScan = true;          // 统计页三种数据源都要：0=扫描 1=重点监测 2=控守
-    const QList<MonitorHistoryRow> rows =
-        m_service->monitorHistoryPage(m_taskIds, filter, 0, 1000000);
 
-    ui->plotArea->setData(rows);
+    // 阶段二：全量查询放专用线程池，回调回主线程灌图（快速切筛选由代际令牌丢弃过期结果）
+    const quint64 token = ++m_queryGen;
+    QPointer<StatisticsPage> guard(this);
+    m_service->queryHistoryPageAsync(m_taskIds, filter, 0, 1000000,
+        [guard](const HistoryPageResult &result, quint64 doneToken) {
+            if (!guard) {
+                return;
+            }
+            guard->onChartsDataReady(result, doneToken);
+        },
+        token);
+}
+
+void StatisticsPage::onChartsDataReady(const HistoryPageResult &result, quint64 token)
+{
+    if (!m_service || token != m_queryGen) {
+        return;
+    }
+    ui->plotArea->setData(result.rows);
 }

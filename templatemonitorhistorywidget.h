@@ -2,8 +2,10 @@
 #define TEMPLATEMONITORHISTORYWIDGET_H
 
 #include <QList>
+#include <QPointer>
 #include <QWidget>
 
+#include "dataservice.h"
 #include "loracommonstruct.h"
 #include "templatemonitorhistorymodel.h"
 #include "templateservice.h"
@@ -55,6 +57,8 @@ private:
     void initPageHelper();
     // 按当前页去库里查一页，灌进模型并同步分页条（分页由 SQL 的 LIMIT/OFFSET 完成）
     void loadPage();
+    // 异步查询回调：token 与当前代际不符的过期结果直接丢弃（防快速翻页覆盖）
+    void onHistoryPageReady(const HistoryPageResult &result, quint64 token);
     void setPage(int page);
     int pageCount() const;
     // 库行 → 表格行（同步字/网络取模板级信息，可选头按模板条目回填）
@@ -81,6 +85,8 @@ private:
     int m_page = 1;
     int m_pageSize = 10;
     int m_totalCount = 0;
+    quint64 m_queryGen = 0;            // 代际令牌：每次发起查询自增，防过期结果覆盖
+    quint64 m_detailGen = 0;           // 详情弹窗代际令牌：明细查询独立代际，防连点弹多窗
     // 模板级信息：同步字（网络列由它推导）与条目集（可选头按它回填）
     quint16 m_syncWord = 0x3444;
     QList<TemplateMonitorItem> m_items;

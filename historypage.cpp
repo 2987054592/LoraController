@@ -211,7 +211,8 @@ void HistoryPage::onOperationClicked(int row, const commonoperation &operation)
     }
 }
 
-/* 详情：主表一行对应若干次上报，明细从子表现查（captured_at 升序逐次展开） */
+/* 详情：主表一行对应若干次上报，明细从子表异步查（loraData.db 数据域进专用池），
+ * 就绪后回主线程弹窗；代际令牌保证连点时只弹最后那次。 */
 void HistoryPage::showDetail(int row)
 {
     const std::optional<monitorHistoryRow> record = m_model->rowAt(row);
@@ -219,10 +220,19 @@ void HistoryPage::showDetail(int row)
         return;
     }
 
-    const QList<HitDetailRow> details =
-            m_service->monitorHistoryDetails(record->id, record->dataType);
-    TemplateMonitorHistoryDetailDialog dialog(*record, details, this);
-    dialog.exec();
+    const quint64 token = ++m_detailGen;
+    QPointer<HistoryPage> guard(this);
+    const monitorHistoryRow snapshot = *record;   // 回调可能在本页重建后触发，先拷贝行
+    m_service->queryHistoryDetailsAsync(
+        record->id, record->dataType,
+        [guard, snapshot](const QList<HitDetailRow> &details, quint64 doneToken) {
+            if (!guard || doneToken != guard->m_detailGen) {
+                return;
+            }
+            TemplateMonitorHistoryDetailDialog dialog(snapshot, details, guard);
+            dialog.exec();
+        },
+        token);
 }
 
 /* 删除该行：一行 = 主表一条信号，主表行 + 其全部明细一起删，删完重查当前页 */
@@ -241,12 +251,14 @@ void HistoryPage::deleteRow(int row)
 }
 
 /* 重新查库：先 COUNT 算总页数，再按当前页取一页数据灌进模型。
- * 只取一页，界面不缓存全量结果。 */
+ * 只取一页，界面不缓存全量结果。阶段二起数据准备放专用线程池（queryHistoryPageAsync），
+ * 回调回主线程填充模型，快速翻页/切筛选由代际令牌丢弃过期结果。 */
 void HistoryPage::loadPage()
 {
     // 没勾选任务就不给数据：tableview 只展示左侧所选任务的主表行，
     // 不做"没选就查全部"的兜底
     if (!m_service || m_taskIds.isEmpty()) {
+        ++m_queryGen;                   // 空态也推一代，让在途旧查询结果作废
         m_model->clearRows();
         m_totalCount = 0;
         ui->widget_2->setPageRange(1, 1);
@@ -254,18 +266,33 @@ void HistoryPage::loadPage()
         return;
     }
 
-    m_totalCount = m_service->monitorHistoryCount(m_taskIds, m_filter);
+    const quint64 token = ++m_queryGen;              // 本轮查询的代际
+    QPointer<HistoryPage> guard(this);               // 页面销毁后回调直接返回
+    m_service->queryHistoryPageAsync(
+        m_taskIds, m_filter, (m_page - 1) * m_pageSize, m_pageSize,
+        [guard](const HistoryPageResult &result, quint64 doneToken) {
+            if (!guard) {
+                return;
+            }
+            guard->onHistoryPageReady(result, doneToken);
+        },
+        token);
+}
+
+/* 异步查询回调：只接受当前代际的结果，过期直接丢弃（防快速翻页旧页覆盖新页） */
+void HistoryPage::onHistoryPageReady(const HistoryPageResult &result, quint64 token)
+{
+    if (!m_service || token != m_queryGen) {
+        return;
+    }
+
+    m_totalCount = result.count;
     m_page = qBound(1, m_page, pageCount());
 
     QList<monitorHistoryRow> rows;
-    if (m_totalCount > 0) {
-        const QList<MonitorHistoryRow> dbRows =
-                m_service->monitorHistoryPage(m_taskIds, m_filter,
-                                              (m_page - 1) * m_pageSize, m_pageSize);
-        rows.reserve(dbRows.size());
-        for (const MonitorHistoryRow &row : dbRows) {
-            rows.append(toViewRow(row));
-        }
+    rows.reserve(result.rows.size());
+    for (const MonitorHistoryRow &row : result.rows) {
+        rows.append(toViewRow(row));
     }
 
     m_model->setRows(rows);

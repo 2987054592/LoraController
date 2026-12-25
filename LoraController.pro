@@ -1,4 +1,4 @@
-QT += core gui widgets network sql printsupport
+QT += core gui widgets network sql printsupport concurrent
 
 CONFIG += c++17 utf8_source
 

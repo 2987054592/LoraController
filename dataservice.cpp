@@ -7,13 +7,21 @@
 
 #include <QDateTime>
 #include <QDebug>
+#include <QFuture>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include <QSet>
 #include <QSqlDatabase>
+#include <QSqlError>
 
 DataService::DataService(DataManager *dm, QObject *parent)
     : QObject(parent)
     , m_dm(dm)
+    , m_queryPool(new QThreadPool(this))
 {
+    m_queryPool->setObjectName(QStringLiteral("QueryPool"));
+    m_queryPool->setMaxThreadCount(2);   // 阶段二：查询专用 2 线程，连接数可控
+
     m_templateService    = new TemplateService(dm, this);
     m_dbSource           = new DbParamSource(m_templateService);   // 参数源唯一实现：读 db
     m_taskRecordService  = new TaskRecordService(dm, this);
@@ -21,6 +29,17 @@ DataService::DataService(DataManager *dm, QObject *parent)
     m_monitorDataService = new MonitorDataService(dm, this);
     m_guardDataService   = new GuardDataService(dm, this);
     m_txDataService      = new TxDataService(dm, this);
+}
+
+DataService::~DataService()
+{
+    // 专用查询池退场清理：等手上查询全部干完再释放，避免析构后线程仍在跑
+    //（其 lambda 捕获 this）。waitForDone 阻塞期间不接收新任务——退出场景，
+    // UI 已关不再发查询。
+    if (m_queryPool) {
+        m_queryPool->clear();     // 清掉排队未开始的（防新任务打续）
+        m_queryPool->waitForDone();
+    }
 }
 
 // ---- 模板用例 ----
@@ -379,12 +398,113 @@ QList<MonitorHistoryRow> DataService::monitorHistoryPage(const QList<qint64> &ta
     return m_monitorDataService->historyPage(taskIds, filter, offset, limit);
 }
 
+// ---- 阶段二：大查询异步门面（专用线程池，主线程不回阻；完成回主线程回调） ----
+// 实现要点：
+//  - 两个组合型接口都直接复用上面的 const 只读同步方法——查询不涉及 QObject
+//    信号/槽，只走 DataManager acquire（按调用线程键隔离，池线程惰性建自己连接）
+//    与 QSqlQuery，天然线程安全，可在专用池线程里直接执行；
+//  - QFutureWatcher 在 DataService 所在线程（主线程）创建，finished 信号即回主
+//    线程，无需额外 qApp 投递；用完 deleteLater 自清理；
+//  - DataService 整个进程生命周期由 AppManager 持有，这里直接捕获 this 安全；
+//    页面析构在回调（done）里由调用方用 QPointer 保护。
+
+void DataService::queryHistoryPageAsync(const QList<qint64> &taskIds,
+                                        const MonitorHistoryFilter &filter,
+                                        int offset, int limit,
+                                        std::function<void(const HistoryPageResult &, quint64)> done,
+                                        quint64 token)
+{
+    auto *watcher = new QFutureWatcher<HistoryPageResult>(this);
+    connect(watcher, &QFutureWatcher<HistoryPageResult>::finished, watcher,
+            [watcher, done = std::move(done), token]() {
+        const HistoryPageResult result = watcher->result();
+        watcher->deleteLater();
+        if (done) {
+            done(result, token);
+        }
+    });
+    // 查询在专用池执行：同时跑 COUNT 与当页数据（先后顺序由对应 historyCount/historyPage 各自独立完成）
+    watcher->setFuture(QtConcurrent::run(m_queryPool, [this, taskIds, filter, offset, limit]() {
+        HistoryPageResult result;
+        result.count = m_monitorDataService->historyCount(taskIds, filter);
+        if (result.count > 0) {
+            result.rows = m_monitorDataService->historyPage(taskIds, filter, offset, limit);
+        }
+        return result;
+    }));
+}
+
+void DataService::queryReportDataAsync(const QList<qint64> &taskIds,
+                                       const MonitorHistoryFilter &filter,
+                                       std::function<void(const ReportDataSet &, quint64)> done,
+                                       quint64 token)
+{
+    auto *watcher = new QFutureWatcher<ReportDataSet>(this);
+    connect(watcher, &QFutureWatcher<ReportDataSet>::finished, watcher,
+            [watcher, done = std::move(done), token]() {
+        const ReportDataSet result = watcher->result();
+        watcher->deleteLater();
+        if (done) {
+            done(result, token);
+        }
+    });
+    watcher->setFuture(QtConcurrent::run(m_queryPool, [this, taskIds, filter]() {
+        ReportDataSet result;
+        // 主表全量（三种数据源都纳，limit 给大值即全量）
+        result.rows = m_monitorDataService->historyPage(taskIds, filter, 0, 1000000);
+        result.tasks = m_taskRecordService->listByIds(taskIds);
+        return result;
+    }));
+}
+
 QList<HitDetailRow> DataService::monitorHistoryDetails(qint64 mainId, int dataType) const
 {
     if (mainId <= 0) {
         return {};
     }
     return m_monitorDataService->historyDetails(mainId, dataType);
+}
+
+// ---- 阶段二补充：数据域读取异步化（任务搜索 / 详情弹窗） ----
+// 同前：组合放专用池执行、QFutureWatcher 主线程回调、done 用完 deleteLater。
+
+void DataService::queryTaskRecordsAsync(qint64 fromMs, qint64 toMs, qint64 templateId,
+                                        std::function<void(const QList<TaskRecordInfo> &, quint64)> done,
+                                        quint64 token)
+{
+    auto *watcher = new QFutureWatcher<QList<TaskRecordInfo>>(this);
+    connect(watcher, &QFutureWatcher<QList<TaskRecordInfo>>::finished, watcher,
+            [watcher, done = std::move(done), token]() {
+        const QList<TaskRecordInfo> result = watcher->result();
+        watcher->deleteLater();
+        if (done) {
+            done(result, token);
+        }
+    });
+    watcher->setFuture(QtConcurrent::run(m_queryPool, [this, fromMs, toMs, templateId]() {
+        return m_taskRecordService->list(fromMs, toMs, templateId);
+    }));
+}
+
+void DataService::queryHistoryDetailsAsync(qint64 mainId, int dataType,
+                                           std::function<void(const QList<HitDetailRow> &, quint64)> done,
+                                           quint64 token)
+{
+    auto *watcher = new QFutureWatcher<QList<HitDetailRow>>(this);
+    connect(watcher, &QFutureWatcher<QList<HitDetailRow>>::finished, watcher,
+            [watcher, done = std::move(done), token]() {
+        const QList<HitDetailRow> result = watcher->result();
+        watcher->deleteLater();
+        if (done) {
+            done(result, token);
+        }
+    });
+    watcher->setFuture(QtConcurrent::run(m_queryPool, [this, mainId, dataType]() {
+        if (mainId <= 0) {
+            return QList<HitDetailRow>();
+        }
+        return m_monitorDataService->historyDetails(mainId, dataType);
+    }));
 }
 
 bool DataService::removeMonitorHistoryGroup(qint64 mainId, int dataType)

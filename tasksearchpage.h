@@ -2,8 +2,10 @@
 #define TASKSEARCHPAGE_H
 
 #include <QList>
+#include <QPointer>
 #include <QWidget>
 
+#include "dataservice.h"
 #include "tasktemplate.h"
 
 class DataService;
@@ -56,6 +58,8 @@ private:
     // 勾选集与上次发出的不同才发信号
     void emitChecked();
     void onFilterClicked();
+    // 异步查询回调：token 与当前代际不符的过期结果直接丢弃（防快速切筛选覆盖）
+    void onTaskRecordsReady(const QList<TaskRecordInfo> &tasks, quint64 token);
 
     Ui::TaskSearchPage *ui;
     DataService *m_service = nullptr;
@@ -63,6 +67,7 @@ private:
     qreal m_checkBoxScale = 1.0;         // 任务复选框放大倍率（1.0 = 默认大小）
     QList<TemplateType> m_allowedTypes; // 允许的任务类型（空 = 不限）
     QList<qint64> m_lastEmitted;        // 上次发出的勾选集（去重用）
+    quint64 m_queryGen = 0;             // 代际令牌：每次发起查询自增，防过期结果覆盖
 };
 
 #endif // TASKSEARCHPAGE_H

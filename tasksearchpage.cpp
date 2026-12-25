@@ -77,7 +77,28 @@ void TaskSearchPage::reload()
         toMs = end.startOfDay().addDays(1).addMSecs(-1).toMSecsSinceEpoch();
     }
 
-    const QList<TaskRecordInfo> tasks = m_service->taskRecords(fromMs, toMs, m_templateId);
+    // 阶段二：task_record 查询进专用线程池（loraData.db 数据域），
+    // 数据就绪回主线程回调填充；快速切筛选由代际令牌丢弃过期结果。
+    const quint64 token = ++m_queryGen;
+    QPointer<TaskSearchPage> guard(this);
+    m_service->queryTaskRecordsAsync(
+        fromMs, toMs, m_templateId,
+        [guard](const QList<TaskRecordInfo> &tasks, quint64 doneToken) {
+            if (!guard) {
+                return;
+            }
+            guard->onTaskRecordsReady(tasks, doneToken);
+        },
+        token);
+}
+
+/* 异步查询回调：只接受当前代际的结果，过期直接丢弃（防快速切筛选旧结果覆盖新筛选） */
+void TaskSearchPage::onTaskRecordsReady(const QList<TaskRecordInfo> &tasks, quint64 token)
+{
+    if (!m_service || token != m_queryGen) {
+        return;
+    }
+
     // 重建时尽量保留原勾选：任务还在（同一区间内）就继续勾着，
     // 这样"切回本页触发重查"不会把用户刚选的任务清掉
     const QList<qint64> previous = m_lastEmitted;
