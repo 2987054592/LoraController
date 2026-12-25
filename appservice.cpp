@@ -7,6 +7,7 @@
 #include "taskmanager.h"
 #include "tcpmanager.h"
 
+#include <QApplication>
 #include <QDebug>
 #include <QElapsedTimer>
 
@@ -126,7 +127,8 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
     connect(m_devices, &DeviceManager::deviceAdded,
             m_tasks, &TaskManager::onDeviceAdded);
 
-    // 任务层事件直接转发给 UI。
+    // 任务层事件直接转发给 UI。sessionChanged 顺手刷新模板 id 原子快照：
+    // 本对象已在 T4，此刻读写 TaskManager 仍是直连；快照供主线程 UI 随时原子读。
     connect(m_tasks, &TaskManager::taskQueued,
             this, &AppService::taskQueued);
     connect(m_tasks, &TaskManager::taskStarted,
@@ -136,7 +138,10 @@ AppService::AppService(DeviceManager *devices, TcpManager *tcp,
     connect(m_tasks, &TaskManager::taskFailed,
             this, &AppService::taskFailed);
     connect(m_tasks, &TaskManager::sessionChanged,
-            this, &AppService::sessionChanged);
+            this, [this](qint64 sessionId, bool active) {
+                m_currentTemplateId.store(m_tasks->currentTemplateId());
+                emit sessionChanged(sessionId, active);
+            });
     connect(m_tasks, &TaskManager::sessionEnded,
             this, &AppService::sessionEnded);
 
@@ -232,7 +237,8 @@ bool AppService::queryDeviceInfo(DeviceId id,
 
 bool AppService::queryChStatus(DeviceId id,
                                std::function<void(bool ok, int errorCode,
-                                                  const QList<ChipStatusSummary> &chips)> cb)
+                                                  const QList<ChipStatusSummary> &chips)> cb,
+                               std::function<void(bool)> sentDone)
 {
     if (!m_devices || !m_devices->device(id)) {
         return false;
@@ -279,7 +285,50 @@ bool AppService::queryChStatus(DeviceId id,
             if (cb) {
                 cb(ok, errorCode, chips);
             }
-        });
+        },
+        std::move(sentDone));
+}
+
+void AppService::queryChStatusAsync(DeviceId id,
+                                    std::function<void(bool ok, int errorCode,
+                                                       const QList<ChipStatusSummary> &chips)> cb,
+                                    std::function<void(bool)> sentDone)
+{
+    // 异步门面：立即返回，真实查询投 T4（this 线程）执行；
+    // ACK 结果与发送结果（sentDone）都再回投主线程（UI）执行。
+    // sentDone(false) 包两种失败：设备不在线/入队失败 与 帧没写进 TCP。
+    QMetaObject::invokeMethod(this,
+        [this, id, cb = std::move(cb), sentDone = std::move(sentDone)]() {
+            const bool accepted = queryChStatus(
+                id,
+                [cb](bool ok, int errorCode, const QList<ChipStatusSummary> &res) {
+                    if (cb) {
+                        QMetaObject::invokeMethod(qApp,
+                            [cb, ok, errorCode, res]() {
+                                cb(ok, errorCode, res);
+                            },
+                            Qt::QueuedConnection);
+                    }
+                },
+                [sentDone](bool sent) {
+                    if (sentDone) {
+                        QMetaObject::invokeMethod(qApp,
+                            [sentDone, sent]() {
+                                sentDone(sent);
+                            },
+                            Qt::QueuedConnection);
+                    }
+                });
+
+            // 入队失败（设备不在线/seq 用尽）时上面两个回调都不会被触发，
+            // 这里补一次 sentDone(false)，让 UI 的"查询下发失败"提示成立。
+            if (!accepted && sentDone) {
+                QMetaObject::invokeMethod(qApp,
+                    [sentDone]() { sentDone(false); },
+                    Qt::QueuedConnection);
+            }
+        },
+        Qt::QueuedConnection);
 }
 
 qint64 AppService::submitScan(const ScanLaunch &launch)
@@ -458,6 +507,26 @@ qint64 AppService::startTemplateById(qint64 templateId, QString *error)
     return ok ? templateId : 0;
 }
 
+void AppService::startTemplateByIdAsync(qint64 templateId, SessionStartDone done)
+{
+    // 两层 queued 投递（跨线程铁律，UI 页面只做单层回调）：
+    //  ① 以 this 为上下文投到 T4——本对象亲和线程，业务链（查库+建任务+下发）在 T4 同步执行；
+    //  ② 结果以 qApp 为上下文回投主线程（qApp 恒在主线程）执行 done，UI 更新只落主线程。
+    QMetaObject::invokeMethod(this,
+        [this, templateId, done = std::move(done)]() {
+            QString error;
+            const qint64 tplId = startTemplateById(templateId, &error);
+            if (done) {
+                QMetaObject::invokeMethod(qApp,
+                    [done, tplId, error = std::move(error)]() {
+                        done(tplId, error);
+                    },
+                    Qt::QueuedConnection);
+            }
+        },
+        Qt::QueuedConnection);
+}
+
 void AppService::setChipTaskPolicies(const QList<ChipTaskPolicy> &policies)
 {
     if (m_tasks) {
@@ -477,16 +546,14 @@ QList<ChipTaskPolicy> AppService::chipTaskPolicies() const
     return m_tasks ? m_tasks->chipTaskPolicies() : QList<ChipTaskPolicy>();
 }
 
-void AppService::stopSession()
+void AppService::stopSessionAsync()
 {
-    if (m_tasks) {
-        m_tasks->stopSession();
-    }
-}
-
-qint64 AppService::currentTemplateId() const
-{
-    return m_tasks ? m_tasks->currentTemplateId() : -1;
+    // 异步门面：停止逻辑投递到 T4（本对象线程）执行，UI 不等待、不感知线程。
+    QMetaObject::invokeMethod(this, [this]() {
+        if (m_tasks) {
+            m_tasks->stopSession();
+        }
+    }, Qt::QueuedConnection);
 }
 
 TemplateType AppService::currentTemplateType() const

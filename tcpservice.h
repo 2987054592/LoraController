@@ -11,13 +11,15 @@ class TcpTransport;
 
 // 协议层：负责组帧、拆帧（含 TCP 流式拼包）、payload 解码，不持有设备/任务状态。
 // 下位机一帧 = AP_HEADER(8B) + AP_RESULT(3B) + payload，Length 字段=整帧字节数。
-class TcpService : public QObject, public IFrameSender
+class TcpService : public IFrameSender
 {
     Q_OBJECT
 public:
     explicit TcpService(TcpTransport *transport, QObject *parent = nullptr);
 
     // 组帧并发送：PacketType = type | (seq << 8)
+    // 多线程拆分后本对象留在主线程，跨线程发送方一律持 IFrameSender 句柄
+    // （接口即 QObject）queued invokeMethod 投递到这里，本实现随对象线程执行。
     bool sendFrame(ConnectionId id, ap_lora_packet_type_t type,
                    quint16 seq, const QByteArray &payload) override;
 

@@ -2,6 +2,8 @@
 #define LORACOMMONSTRUCT_H
 #include <qglobal.h>
 #include <QByteArray>
+#include <QMetaType>
+#include <QObject>
 #include <QString>
 #include <QVector>
 #include <variant>
@@ -81,14 +83,7 @@ typedef enum {
     AP_PACKET_UNKNOWN = 0xFF
 } ap_lora_packet_type_t;
 
-// 出站能力契约：只负责把一帧写到底层传输。
-// LoraDevice 只依赖它，不依赖 TcpService 具体实现。
-class IFrameSender {
-public:
-    virtual ~IFrameSender() = default;
-    virtual bool sendFrame(ConnectionId id, ap_lora_packet_type_t type,
-                           quint16 seq, const QByteArray &payload) = 0;
-};
+
 
 // 协议层完整解码后的类型化 payload。
 using LoraPayload = std::variant<
@@ -346,5 +341,30 @@ struct Result {
     uint8_t errorCode;           // 错误/结果码
     T       data;
 };
+
+/* 帧发送抽象：接口即 QObject。
+ * 具体实现（TcpService）留在主线程；调用方（T4 侧业务）只持接口句柄。
+ * 因接口本身继承 QObject，可原地 QMetaObject::invokeMethod 做 queued 投递，
+ * 目标线程亲和性由具体实现对象决定，调用方无需关心具体类型
+ * （依赖倒置与跨线程投递两全，不新增桥类）。 */
+class IFrameSender : public QObject
+{
+    Q_OBJECT
+public:
+    explicit IFrameSender(QObject *parent = nullptr) : QObject(parent) {}
+    ~IFrameSender() override = default;
+
+    // 组帧并发送：PacketType = type | (seq << 8)。返回值只代表帧已投出，不代表固件受理。
+    virtual bool sendFrame(ConnectionId id, ap_lora_packet_type_t type,
+                           quint16 seq, const QByteArray &payload) = 0;
+};
+
+/* 多线程拆分（阶段一）：T4 实时业务链搬出主线程后，以下类型会随
+ * queued 信号 / invokeMethod 跨线程投递，必须在类型声明处挂元类型声明，
+ * 并在 main 启动时逐个 qRegisterMetaType（见 main.cpp）。 */
+Q_DECLARE_METATYPE(lora_ap_hit_t)
+Q_DECLARE_METATYPE(LoraMessage)
+Q_DECLARE_METATYPE(HitSummary)
+Q_DECLARE_METATYPE(TaskSummary)
 
 #endif // LORACOMMONSTRUCT_H

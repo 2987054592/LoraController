@@ -62,7 +62,7 @@ void ScanPage::initQuickPanel()
     ui->quickLayout->addWidget(m_stopButton);
     connect(m_stopButton, &QToolButton::clicked, this, [this] {
         if (m_appService) {
-            m_appService->stopSession();
+            m_appService->stopSessionAsync();
             ToastDialog::showToast(QStringLiteral("已请求停止当前会话"), true, this);
         }
     });
@@ -155,23 +155,27 @@ void ScanPage::refreshQuickTemplates()
     }
 }
 
-/* 一键启动：候选/校验在 AppService，失败原因经 error 透出 */
+/* 一键启动：走 AppService 异步门面（T4 执行完整链路，结果回投主线程回调），失败原因经回调透出 */
 void ScanPage::startQuickTemplate(qint64 templateId, const QString &templateName)
 {
     if (!m_appService) {
         return;
     }
 
-    QString err;
-    const qint64 started = m_appService->startTemplateById(templateId, &err);
-    if (started <= 0) {
-        QMessageBox::warning(this, QStringLiteral("启动失败"),
-            err.isEmpty()
-                ? QStringLiteral("模板「%1」启动失败：模板不存在、条目为空或当前没有可用芯片。")
-                      .arg(templateName)
-                : err);
-        return;
-    }
-    // 启动成功给个非阻塞提示，2s 后自动消失，不打断继续操作
-    ToastDialog::showToast(QStringLiteral("模板「%1」已启动").arg(templateName), true, this);
+    // 页面只写单层回调：全部在主线程执行（AppService::startTemplateByIdAsync 内部
+    // 封装了两层 queued 投递——业务在 T4 跑、done 回主线程，UI 不感知线程）。
+    m_appService->startTemplateByIdAsync(
+        templateId,
+        [this, templateName](qint64 tplId, const QString &error) {
+            if (tplId <= 0) {
+                QMessageBox::warning(this, QStringLiteral("启动失败"),
+                    error.isEmpty()
+                        ? QStringLiteral("模板「%1」启动失败：模板不存在、条目为空或当前没有可用芯片。")
+                              .arg(templateName)
+                        : error);
+                return;
+            }
+            // 启动成功给个非阻塞提示，2s 后自动消失，不打断继续操作
+            ToastDialog::showToast(QStringLiteral("模板「%1」已启动").arg(templateName), true, this);
+        });
 }

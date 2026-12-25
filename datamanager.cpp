@@ -7,7 +7,12 @@
 #include <QSqlQuery>
 #include <QVariant>
 
+#include <atomic>
+
 namespace {
+
+// 线程子池唯一前缀发号器（连接名全局注册表要求跨线程唯一）。
+std::atomic<quint64> g_poolSeq{0};
 
 // 老库补列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加列，
 // 这里按 PRAGMA table_info 检查，缺列才 ALTER，已有表结构原样不动。
@@ -38,6 +43,20 @@ DataManager::DataManager(QObject *parent)
 {
 }
 
+DataManager::Pool &DataManager::threadPool()
+{
+    // 调用方须已持有 m_mutex：池容器只在本函数与 acquire/release 里改，
+    // 边改边取引用必须整段持锁，否则并发扩容会失效既有引用。
+    const std::thread::id tid = std::this_thread::get_id();
+    auto it = m_pools.find(tid);
+    if (it == m_pools.end()) {
+        Pool p;
+        p.tag = QStringLiteral("t%1_").arg(g_poolSeq.fetch_add(1));
+        it = m_pools.emplace(tid, std::move(p)).first;
+    }
+    return it->second;
+}
+
 bool DataManager::initialize(int poolSizePerDb)
 {
 
@@ -46,18 +65,25 @@ bool DataManager::initialize(int poolSizePerDb)
     m_sysPath  = dir + QStringLiteral("/loraSystem.db");
     m_dataPath = dir + QStringLiteral("/loraData.db");
 
+    // 整个预建过程持锁：openConnection 内部会登记进当前线程子池（要求持锁）
     for (int i = 0; i < poolSizePerDb; ++i) {
+        QMutexLocker locker(&m_mutex);
         if (!openConnection(QStringLiteral("sys_%1").arg(i), DbRole::System))
             return false;
         if (!openConnection(QStringLiteral("data_%1").arg(i), DbRole::Data))
             return false;
     }
-    m_ready = !m_freeSys.isEmpty() && !m_freeData.isEmpty();
-    return m_ready;
+    m_ready = true;
+    return true;
 }
 
-bool DataManager::openConnection(const QString &name, DbRole role)
+bool DataManager::openConnection(const QString &baseName, DbRole role)
 {
+    // 连接名 = 当前线程子池唯一前缀 + 角色基名：全局注册表要求跨线程不重名，
+    // 且"sys/data"角色始终可经名字无歧义区分（release 分类判断依赖 _sys_/_data_ 子串）。
+    Pool &pool = threadPool();          // 调用方须已持有 m_mutex
+    const QString name = pool.tag + baseName;
+
     QSqlDatabase db = QSqlDatabase::contains(name)
                           ? QSqlDatabase::database(name)
                           : QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
@@ -75,25 +101,29 @@ bool DataManager::openConnection(const QString &name, DbRole role)
     if (!ok) {
         return false;
     }
-    (role == DbRole::System ? m_freeSys : m_freeData).append(name);
+    // 连接只登记到当前线程子池：本连接由本线程创建，只能被本线程复用。
+    (role == DbRole::System ? pool.sys : pool.data).append(name);
     return true;
 }
 
 QSqlDatabase DataManager::acquire(DbRole role)
 {
     QMutexLocker locker(&m_mutex);
-    QVector<QString> &pool = (role == DbRole::System) ? m_freeSys : m_freeData;
-    if (pool.isEmpty()) {
-        const QString roleTag = (role == DbRole::System) ? QStringLiteral("sys_extra")
-                                                         : QStringLiteral("data_extra");
-        const QString name = QStringLiteral("%1_%2").arg(roleTag)
+    Pool &pool = threadPool();
+    QVector<QString> &idle = (role == DbRole::System) ? pool.sys : pool.data;
+    if (idle.isEmpty()) {
+        // 本线程首次取用（或池被借空）：在当前线程新建连接。
+        // 基名带随机后缀，创新前缀下保证连接名在全局注册表中唯一。
+        const QString roleTag = (role == DbRole::System) ? QStringLiteral("_sys_extra")
+                                                         : QStringLiteral("_data_extra");
+        const QString base = QStringLiteral("%1_%2").arg(roleTag)
                                  .arg(QRandomGenerator::global()->generate());
-        if (!openConnection(name, role)) {
+        if (!openConnection(base, role)) {
             // 新建失败（磁盘满/DB 损坏等）：返回无效连接，上层走 isValid 判断路径。
             return QSqlDatabase();
         }
     }
-    return QSqlDatabase::database(pool.takeLast());
+    return QSqlDatabase::database(idle.takeLast());
 }
 
 void DataManager::release(const QSqlDatabase &db)
@@ -103,11 +133,12 @@ void DataManager::release(const QSqlDatabase &db)
         return;
     }
     QMutexLocker locker(&m_mutex);
-    // 按连接名前缀归还到对应池
-    if (db.connectionName().startsWith(QStringLiteral("sys_"))) {
-        m_freeSys.append(db.connectionName());
+    // 归还到当前线程子池：连接本来就是本线程创建/使用的，跨线程归还会破坏"连接=线程私有"约束。
+    Pool &pool = threadPool();
+    if (db.connectionName().contains(QStringLiteral("_sys_"))) {
+        pool.sys.append(db.connectionName());
     } else {
-        m_freeData.append(db.connectionName());
+        pool.data.append(db.connectionName());
     }
 }
 

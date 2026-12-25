@@ -194,10 +194,11 @@ bool DeviceManager::queryDeviceInfo(DeviceId id,
 
 bool DeviceManager::queryChStatus(DeviceId id,
                                   std::function<void(bool, int,
-                                                     const lora_ap_ch_status_t &)> cb)
+                                                     const lora_ap_ch_status_t &)> cb,
+                                  std::function<void(bool)> sentDone)
 {
     LoraDevice *dev = device(id);
-    return dev && m_deviceService->queryChStatus(dev, std::move(cb));
+    return dev && m_deviceService->queryChStatus(dev, std::move(cb), std::move(sentDone));
 }
 
 bool DeviceManager::startScan(DeviceId id, const ScanRequest &req,

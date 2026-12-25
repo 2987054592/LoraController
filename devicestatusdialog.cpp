@@ -159,9 +159,10 @@ void DeviceStatusDialog::buildGroups()
             continue;
         }
 
-        const bool sent = m_service->queryChStatus(
-            id, [self, id](bool ok, int errorCode,
-                           const QList<ChipStatusSummary> &chips) {
+        m_service->queryChStatusAsync(
+            id,
+            [self, id](bool ok, int errorCode,
+                       const QList<ChipStatusSummary> &chips) {
                 if (!self) {
                     return;
                 }
@@ -170,11 +171,12 @@ void DeviceStatusDialog::buildGroups()
                     return;
                 }
                 self->fillChips(id, chips);
+            },
+            [self, id](bool sent) {
+                if (!sent && self) {
+                    self->showError(id, QStringLiteral("查询下发失败"));
+                }
             });
-
-        if (!sent) {
-            showError(id, QStringLiteral("查询下发失败"));
-        }
     }
 }
 

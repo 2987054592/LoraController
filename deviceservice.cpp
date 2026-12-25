@@ -34,9 +34,30 @@ DeviceService::DeviceService(IFrameSender *sender, QObject *parent)
     Q_ASSERT(m_sender);
 }
 
+void DeviceService::sendFrameAsync(ConnectionId id, ap_lora_packet_type_t type,
+                                   quint16 seq, const QByteArray &payload,
+                                   std::function<void(bool)> done)
+{
+    // 接口即 QObject：以 m_sender 为上下文 queued 投递，帧在主线程组帧发出。
+    // sendFrame 是否真写进 TCP 要到投递执行时才确定，是异步事实：
+    // 结果以 this（本对象所在线程）为上下文回投，准确地落回发送发起线程。
+    // done 为空则完全等同原行为，失败由断开/ACK 超时清扫兜底。
+    QMetaObject::invokeMethod(m_sender,
+        [this, id, type, seq, payload, done = std::move(done)]() {
+            const bool sent = m_sender->sendFrame(id, type, seq, payload);
+            if (done) {
+                QMetaObject::invokeMethod(this,
+                    [done, sent]() { done(sent); },
+                    Qt::QueuedConnection);
+            }
+        },
+        Qt::QueuedConnection);
+}
+
 bool DeviceService::queryDeviceInfo(LoraDevice *dev,
                                     std::function<void(bool, int,
-                                                       const loraDeviceInfo &)> cb)
+                                                       const loraDeviceInfo &)> cb,
+                                    std::function<void(bool)> sent)
 {
     if (!dev) {
         return false;
@@ -57,17 +78,15 @@ bool DeviceService::queryDeviceInfo(LoraDevice *dev,
         }
     });
 
-    if (!m_sender->sendFrame(dev->connectionId(), AP_PACKET_DEV_INFO_REQ,
-                             seq, QByteArray())) {
-        dev->removePending(seq);
-        return false;
-    }
+    sendFrameAsync(dev->connectionId(), AP_PACKET_DEV_INFO_REQ, seq, QByteArray(),
+                   std::move(sent));
     return true;
 }
 
 bool DeviceService::queryChStatus(LoraDevice *dev,
                                   std::function<void(bool, int,
-                                                     const lora_ap_ch_status_t &)> cb)
+                                                     const lora_ap_ch_status_t &)> cb,
+                                  std::function<void(bool)> sent)
 {
     if (!dev) {
         return false;
@@ -85,17 +104,15 @@ bool DeviceService::queryChStatus(LoraDevice *dev,
         }
     });
 
-    if (!m_sender->sendFrame(dev->connectionId(), AP_PACKET_CH_STATUS_REQ,
-                             seq, QByteArray())) {
-        dev->removePending(seq);
-        return false;
-    }
+    sendFrameAsync(dev->connectionId(), AP_PACKET_CH_STATUS_REQ, seq, QByteArray(),
+                   std::move(sent));
     return true;
 }
 
 bool DeviceService::sendTask(LoraDevice *dev, ap_lora_packet_type_t type,
                              quint8 chip, const void *payload, int len,
-                             std::function<void(bool, int)> cb)
+                             std::function<void(bool, int)> cb,
+                             std::function<void(bool)> sent)
 {
     if (!dev) {
         return false;
@@ -113,12 +130,8 @@ bool DeviceService::sendTask(LoraDevice *dev, ap_lora_packet_type_t type,
         }
     });
 
-    if (!m_sender->sendFrame(dev->connectionId(), type, seq,
-                             toBytes(payload, len))) {
-        dev->removePending(seq);
-        dev->rollbackTask(chip, seq);
-        return false;
-    }
+    sendFrameAsync(dev->connectionId(), type, seq, toBytes(payload, len),
+                   std::move(sent));
     return true;
 }
 
@@ -170,7 +183,8 @@ bool DeviceService::startTx(LoraDevice *dev, quint8 chip,
     return sendTask(dev, AP_PACKET_TX_REQ, chip, &req, sizeof(req), std::move(cb));
 }
 
-bool DeviceService::sendStop(LoraDevice *dev, ap_lora_packet_type_t type, quint8 chip)
+bool DeviceService::sendStop(LoraDevice *dev, ap_lora_packet_type_t type, quint8 chip,
+                             std::function<void(bool)> sent)
 {
     if (!dev) {
         return false;
@@ -186,11 +200,8 @@ bool DeviceService::sendStop(LoraDevice *dev, ap_lora_packet_type_t type, quint8
     lora_ap_stop_req_t req {};
     req.chip = chip;
 
-    if (!m_sender->sendFrame(dev->connectionId(), type, seq,
-                             toBytes(&req, sizeof(req)))) {
-        dev->removePending(seq);
-        return false;
-    }
+    sendFrameAsync(dev->connectionId(), type, seq, toBytes(&req, sizeof(req)),
+                   std::move(sent));
     return true;
 }
 

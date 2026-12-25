@@ -174,7 +174,7 @@ void TemplateManagerDialog::onOperationClicked(int row, const commonoperation &o
     }
 }
 
-/* 启动：走 AppService::startTemplateById（候选/在线校验在任务门面），失败原因透出 */
+/* 启动：走 AppService::startTemplateByIdAsync（候选/在线校验在任务门面，T4 执行），失败原因透出 */
 void TemplateManagerDialog::startTemplateAt(int row)
 {
     if (!m_appService) {
@@ -186,18 +186,22 @@ void TemplateManagerDialog::startTemplateAt(int row)
         return;
     }
 
-    QString err;
-    if (m_appService->startTemplateById(tpl->id, &err) <= 0) {
-        QMessageBox::warning(this, QStringLiteral("启动失败"),
-            err.isEmpty()
-                ? QStringLiteral("模板「%1」启动失败：模板不存在、条目为空或当前没有可用芯片。")
-                      .arg(tpl->name)
-                : err);
-        return;
-    }
+    const QString name = tpl->name;
+    m_appService->startTemplateByIdAsync(
+        tpl->id,
+        [this, name](qint64 tplId, const QString &error) {
+            if (tplId <= 0) {
+                QMessageBox::warning(this, QStringLiteral("启动失败"),
+                    error.isEmpty()
+                        ? QStringLiteral("模板「%1」启动失败：模板不存在、条目为空或当前没有可用芯片。")
+                              .arg(name)
+                        : error);
+                return;
+            }
 
-    // 启动成功给个非阻塞提示，2s 后自动消失，不打断继续操作
-    ToastDialog::showToast(QStringLiteral("模板「%1」已启动").arg(tpl->name), true, this);
+            // 启动成功给个非阻塞提示，2s 后自动消失，不打断继续操作
+            ToastDialog::showToast(QStringLiteral("模板「%1」已启动").arg(name), true, this);
+        });
 }
 
 /* 编辑：打开编辑弹窗改名称，关闭后刷新列表 */

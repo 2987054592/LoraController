@@ -32,7 +32,8 @@ public:
                                             const loraDeviceInfo &info)> cb = nullptr);
     bool queryChStatus(DeviceId id,
                        std::function<void(bool ok, int errorCode,
-                                          const lora_ap_ch_status_t &status)> cb = nullptr);
+                                          const lora_ap_ch_status_t &status)> cb = nullptr,
+                       std::function<void(bool sent)> sentDone = {});
 
     bool startScan(DeviceId id, const ScanRequest &req,
                    std::function<void(bool ok, int errorCode)> cb = nullptr);

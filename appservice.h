@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 #include <QList>
+#include <atomic>
 #include <functional>
 
 #include "loracommonstruct.h"
@@ -46,6 +47,10 @@ class AppService : public QObject
 {
     Q_OBJECT
 public:
+    // 模板启动异步回调：tplId>0 成功；0 失败，失败原因经 error 透出。
+    // 回调在主线程（UI）执行，可直接弹窗/刷新页面。
+    using SessionStartDone = std::function<void(qint64 tplId, const QString &error)>;
+
     explicit AppService(DeviceManager *devices, TcpManager *tcp,
                         TaskManager *tasks, DataService *data,
                         QObject *parent = nullptr);
@@ -60,9 +65,20 @@ public:
                                             const DeviceSummary &info)> cb);
 
     // 查询某台设备的全部芯片运行状态（CH_STATUS 主动查询）。
+    // sentDone：帧是否写进 TCP 的结果（异步回投，仅当 sendFrame 执行时才有值）；
+    // 留给需要"查询下发失败"即时提示的调用方订阅，不订阅则忽略。
     bool queryChStatus(DeviceId id,
                        std::function<void(bool ok, int errorCode,
-                                          const QList<ChipStatusSummary> &chips)> cb);
+                                          const QList<ChipStatusSummary> &chips)> cb,
+                       std::function<void(bool sent)> sentDone = {});
+
+    // 异步查询门面：本对象在 T4，此调用立即返回；
+    // 查询发下达 T4 执行，ACK 与发送结果都回投主线程（UI）执行回调。
+    // sentDone(false) 含"设备不在线/入队失败"两种情况，UI 直接据其提示。
+    void queryChStatusAsync(DeviceId id,
+                            std::function<void(bool ok, int errorCode,
+                                               const QList<ChipStatusSummary> &chips)> cb,
+                            std::function<void(bool sent)> sentDone = {});
 
     // 任务用例：创建任务并返回 taskId；0 表示失败。
     // Launch = 请求 + 目标候选集（一一对应），候选必须非空。
@@ -94,13 +110,21 @@ public:
     // 返回模板 id（>0 成功；0 失败，失败原因经 error 透出）。
     qint64 startTemplateById(qint64 templateId, QString *error = nullptr);
 
+    // 异步门面（阶段一，T4 实时业务链已搬出主线程）：
+    // 调用立即返回；业务链（查库+建任务+下发）投递到 T4 执行，
+    // 完成结果经 done 回调回投主线程。UI 页面只做单层回调，不感知线程。
+    void startTemplateByIdAsync(qint64 templateId, SessionStartDone done = {});
+
     // 芯片禁止任务策略：整体设置一批，UI 传入
     // {设备id, 芯片id, 该芯片禁止做的任务类型列表}。
     void setChipTaskPolicies(const QList<ChipTaskPolicy> &policies);
     void clearChipTaskPolicies();
     QList<ChipTaskPolicy> chipTaskPolicies() const;
-    void stopSession();
-    qint64 currentTemplateId() const;
+    // 异步停止会话：立即返回，停止逻辑投递到 T4 执行（TaskManager::stopSession）。
+    void stopSessionAsync();
+    // 当前会话模板 id 快照：T4 在 sessionChanged 时刻刷新原子快照，
+    // 主线程 UI 可随时原子读；无会话返回 -1。
+    qint64 currentTemplateId() const { return m_currentTemplateId.load(); }
     // 当前会话的模板类型：命中落库时按类型选记录表
     TemplateType currentTemplateType() const;
     // 某颗芯片当前正在跑的任务 id（0 = 没有）
@@ -135,6 +159,8 @@ private:
     TcpManager *m_tcp = nullptr;          // 使用，不拥有
     TaskManager *m_tasks = nullptr;       // 使用，不拥有
     DataService *m_data = nullptr;        // 使用，不拥有（模板启动：候选/参数源）
+    // 当前会话模板 id 原子快照：sessionChanged 转发时在 T4 上刷新，主线程直接读。
+    std::atomic<qint64> m_currentTemplateId{-1};
 };
 
 #endif // APPSERVICE_H

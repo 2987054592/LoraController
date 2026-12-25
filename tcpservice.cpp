@@ -18,7 +18,7 @@ constexpr uchar kMagicByte1 = 0x56;
 } // namespace
 
 TcpService::TcpService(TcpTransport *transport, QObject *parent)
-    : QObject(parent)
+    : IFrameSender(parent)
     , m_transport(transport)
 {
     Q_ASSERT(m_transport);
